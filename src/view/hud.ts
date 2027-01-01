@@ -1,0 +1,160 @@
+import { AMMO, TUNING, type AmmoId } from '../sim/config';
+import { clamp, wrap } from '../sim/math';
+import { inIrons, resolve, type Ship, type Side, type Wind } from '../sim/ship';
+import { halfWidth } from '../sim/specs';
+
+const $ = <T extends Element = HTMLElement>(sel: string) => document.querySelector(sel) as unknown as T;
+const NS = 'http://www.w3.org/2000/svg';
+const deg = (r: number) => (r * 180) / Math.PI;
+
+function svg(tag: string, attrs: Record<string, string | number>, parent: Element): SVGElement {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, String(attrs[k]));
+  parent.appendChild(e);
+  return e;
+}
+
+/** A plan of the ship, bow to the left, that shows every gun, each mast, the rudder and water in the hold. */
+class DeckPlan {
+  private guns: Record<Side, SVGElement[]> = { [-1]: [], [1]: [] } as never;
+  private masts: SVGElement[] = [];
+  private hull: SVGElement;
+  private water: SVGElement;
+  private rudder: SVGElement;
+
+  constructor(
+    host: Element,
+    private ship: Ship,
+  ) {
+    host.replaceChildren();
+    const s = ship.spec;
+    const L = s.length;
+    const root = svg('svg', { viewBox: `${-L / 2 - 4} ${-s.beam / 2 - 5} ${L + 8} ${s.beam + 10}`, class: 'plan' }, host);
+    const pts: string[] = [];
+    for (let i = 0; i <= 40; i++) pts.push(`${L / 2 - (L * i) / 40 - L / 2 - L / 2 + (L * i) / 20},${halfWidth(s, L / 2 - (L * i) / 40)}`);
+    const edge = pts.map((p) => p.split(',').map(Number));
+    const d = `M${edge.map(([x, y]) => `${x},${y}`).join('L')}L${edge.reverse().map(([x, y]) => `${x},${-y}`).join('L')}Z`;
+    this.hull = svg('path', { d, class: 'plan-hull' }, root);
+    const clip = svg('clipPath', { id: `hull-${ship.id}` }, root);
+    svg('path', { d }, clip);
+    this.water = svg('rect', { x: -L / 2, width: L, y: s.beam / 2, height: 0, class: 'plan-water', 'clip-path': `url(#hull-${ship.id})` }, root);
+    for (const side of [-1, 1] as const)
+      for (const g of ship.guns[side])
+        this.guns[side].push(
+          svg('rect', { x: -g.f - 0.55, y: side > 0 ? halfWidth(s, g.f) - 0.9 : -halfWidth(s, g.f) - 2.3, width: 1.1, height: 3.2, class: 'gun' }, root),
+        );
+    for (const m of s.masts) this.masts.push(svg('circle', { cx: -m.f, cy: 0, r: 1.7, class: 'mast' }, root));
+    this.rudder = svg('rect', { x: L / 2, y: -0.45, width: 3, height: 0.9, class: 'rudder' }, root);
+  }
+
+  update() {
+    const s = this.ship;
+    for (const side of [-1, 1] as const)
+      s.guns[side].forEach((g, i) => {
+        const state = !g.alive ? 'lost' : g.timer <= 0 ? 'ready' : 'loading';
+        const e = this.guns[side][i];
+        if (e.dataset.s !== state) e.dataset.s = state;
+        e.style.opacity = state === 'loading' ? String(0.25 + 0.5 * clamp(1 - g.timer / s.spec.reload, 0, 1)) : '1';
+      });
+    s.masts.forEach((m, i) => (this.masts[i].dataset.s = !m.standing ? 'lost' : m.hp < 0.45 || m.sail < 0.5 ? 'hurt' : 'ok'));
+    this.hull.style.fill = `color-mix(in oklab, var(--wound) ${Math.round((1 - s.hull) * 100)}%, var(--timber))`;
+    const h = s.spec.beam * s.flood;
+    this.water.setAttribute('y', String(s.spec.beam / 2 - h));
+    this.water.setAttribute('height', String(h));
+    this.rudder.setAttribute('transform', `rotate(${-s.rudder * 32} ${s.spec.length / 2} 0)`);
+    this.rudder.dataset.s = s.rudderHp < 0.3 ? 'lost' : s.rudderHp < 0.75 ? 'hurt' : 'ok';
+  }
+}
+
+export class Hud {
+  private mine!: DeckPlan;
+  private theirs!: DeckPlan;
+  private rose: { ship: Element; wedge: Element; wind: Element };
+  private lines: { el: HTMLElement; until: number }[] = [];
+
+  constructor(pickAmmo: (a: AmmoId) => void) {
+    const r = $('#rose');
+    svg('circle', { r: 46, class: 'rose-ring' }, r);
+    for (let i = 0; i < 16; i++) svg('line', { y1: -46, y2: i % 4 ? -42 : -38, transform: `rotate(${i * 22.5})`, class: 'rose-tick' }, r);
+    const a = TUNING.sailing.noGo;
+    const wedge = svg('path', { d: `M0 0L${-Math.sin(a) * 45} ${-Math.cos(a) * 45}A45 45 0 0 1 ${Math.sin(a) * 45} ${-Math.cos(a) * 45}Z`, class: 'rose-nogo' }, r);
+    const wind = svg('path', { d: 'M0 -26L-7 -44L0 -40L7 -44Z', class: 'rose-wind' }, r);
+    const ship = svg('path', { d: 'M0 -24C7 -12 7 8 4.5 20L-4.5 20C-7 8 -7 -12 0 -24Z', class: 'rose-ship' }, r);
+    this.rose = { ship, wedge, wind };
+    for (const id of Object.keys(AMMO) as AmmoId[]) {
+      const b = document.createElement('button');
+      b.dataset.ammo = id;
+      b.innerHTML = `<kbd>${Object.keys(AMMO).indexOf(id) + 1}</kbd><b>${AMMO[id].name}</b><span>${AMMO[id].use}</span>`;
+      b.onclick = () => pickAmmo(id);
+      $('#ammo').append(b);
+    }
+  }
+
+  load(player: Ship, enemy: Ship) {
+    this.mine = new DeckPlan($('#my-plan'), player);
+    this.theirs = new DeckPlan($('#foe-plan'), enemy);
+    $('#my-name').textContent = player.name;
+    $('#foe-name').textContent = enemy.name;
+    $('#foe-rate').textContent = enemy.spec.rate;
+    $('#log').replaceChildren();
+    this.lines = [];
+  }
+
+  say(text: string, tone: 'good' | 'bad' | 'plain' = 'plain') {
+    const el = document.createElement('p');
+    el.textContent = text;
+    el.className = tone;
+    $('#log').append(el);
+    this.lines.push({ el, until: performance.now() + 6500 });
+    while (this.lines.length > 4) this.lines.shift()!.el.remove();
+  }
+
+  update(player: Ship, enemy: Ship, wind: Wind) {
+    const now = performance.now();
+    while (this.lines.length && this.lines[0].until < now) this.lines.shift()!.el.remove();
+    this.mine.update();
+    this.theirs.update();
+
+    this.rose.ship.setAttribute('transform', `rotate(${deg(player.heading)})`);
+    this.rose.wedge.setAttribute('transform', `rotate(${deg(wind.from)})`);
+    this.rose.wind.setAttribute('transform', `rotate(${deg(wind.from)})`);
+    const irons = inIrons(player, wind);
+    const off = Math.abs(deg(wrap(wind.from - player.heading)));
+    $('#point').textContent = irons ? 'In irons' : off < 56 ? 'Too near the wind' : off < 78 ? 'Close-hauled' : off < 105 ? 'Beam reach' : off < 155 ? 'Broad reach' : 'Running';
+    $('#point').classList.toggle('alarm', off < 56);
+    $('#speed').textContent = `${player.speed < 0 ? '−' : ''}${Math.abs(player.speed).toFixed(1)} kn`;
+
+    document.querySelectorAll<HTMLElement>('#sails i').forEach((e, i) => {
+      e.classList.toggle('on', i < player.cmd.sail);
+    });
+    $('#sail-name').textContent = TUNING.sailing.levelNames[player.cmd.sail];
+    document.querySelectorAll<HTMLElement>('#ammo button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.ammo === player.cmd.ammo)));
+
+    for (const [id, s] of [
+      ['my', player],
+      ['foe', enemy],
+    ] as const) {
+      const r = resolve(s);
+      $(`#${id}-resolve`).style.width = `${r * 100}%`;
+      $(`#${id}-crew`).textContent = `${s.crew} of ${s.spec.crew} hands`;
+    }
+    $('#foe-range').textContent = `${Math.round(Math.hypot(enemy.x - player.x, enemy.z - player.z))} m`;
+  }
+
+  /** Keeps a pointer at the screen edge when the enemy is out of view. */
+  track(p: { x: number; y: number }, show: boolean) {
+    const e = $('#pointer');
+    // Stay clear of the corner panels.
+    const padX = Math.min(300, innerWidth * 0.25);
+    const padY = Math.min(190, innerHeight * 0.25);
+    const inside = p.x > 0 && p.x < innerWidth && p.y > 0 && p.y < innerHeight;
+    e.hidden = inside || !show;
+    if (inside || !show) return;
+    const cx = innerWidth / 2;
+    const cy = innerHeight / 2;
+    const dx = p.x - cx;
+    const dy = p.y - cy;
+    const k = Math.min((cx - padX) / Math.abs(dx || 1), (cy - padY) / Math.abs(dy || 1));
+    e.style.transform = `translate(${cx + dx * k}px, ${cy + dy * k}px) rotate(${Math.atan2(dy, dx)}rad)`;
+  }
+}

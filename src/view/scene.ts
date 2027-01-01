@@ -1,0 +1,381 @@
+import * as THREE from 'three';
+import { AMMO, TUNING, type AmmoId } from '../sim/config';
+import type { Solution } from '../sim/gunnery';
+import { clamp, forward, starboard } from '../sim/math';
+import { maxRange, type Ship, type Side } from '../sim/ship';
+import type { World, WorldEvent } from '../sim/world';
+import { Ocean } from './ocean';
+import { Particles } from './particles';
+import { ShipModel, type Livery } from './shipModel';
+import type { Sound } from './audio';
+
+const LIVERIES: Livery[] = [
+  { hull: '#1d1f24', stripe: '#d09a3e', trim: '#2f5d73', sail: '#f1e6cb', flag: ['#1e4f86', '#f4ead0'] },
+  { hull: '#2a1b18', stripe: '#a8362b', trim: '#e2d3b0', sail: '#dccdb0', flag: ['#b3271e', '#f0c542'] },
+];
+
+const PITCH = 50 * (Math.PI / 180);
+const MAX_SHOTS = 500;
+
+export class Scene {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly camera = new THREE.PerspectiveCamera(30, 1, 10, 3000);
+  private scene = new THREE.Scene();
+  private sun = new THREE.DirectionalLight(0xffe2b8, 3.1);
+  private ocean = new Ocean();
+  private models = new Map<number, ShipModel>();
+  private smoke = new Particles({ capacity: 5000, ragged: 0.8, order: 5 });
+  private foam = new Particles({ capacity: 4500, ragged: 1.1, order: 1, flat: true });
+  private spray = new Particles({ capacity: 2500, ragged: 0.5, order: 4 });
+  private flash = new Particles({ capacity: 400, ragged: 0.4, order: 6, additive: true });
+  private shots: THREE.InstancedMesh;
+  private aim = new AimOverlay();
+  private focus = new THREE.Vector3();
+  private shake = 0;
+  private wakeClock = 0;
+  private calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  zoom = 480;
+  private zoomNow = 620;
+
+  constructor(
+    canvas: HTMLCanvasElement,
+    private sound: Sound,
+  ) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.15;
+    this.scene.background = new THREE.Color(0x12343d);
+
+    this.scene.add(new THREE.HemisphereLight(0xbcd8e0, 0x24403f, 1.5));
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(4096, 4096);
+    this.sun.shadow.bias = -0.0004;
+    this.sun.shadow.normalBias = 0.5;
+    this.scene.add(this.sun, this.sun.target);
+
+    const ball = new THREE.SphereGeometry(0.55, 8, 6).scale(1, 1, 2.6);
+    this.shots = new THREE.InstancedMesh(ball, new THREE.MeshBasicMaterial({ color: 0x0b0b0d }), MAX_SHOTS);
+    this.shots.frustumCulled = false;
+    this.scene.add(this.ocean.mesh, this.shots, this.foam.mesh, this.spray.mesh, this.smoke.mesh, this.flash.mesh, this.aim.group);
+    this.resize();
+    addEventListener('resize', () => this.resize());
+  }
+
+  private resize() {
+    this.renderer.setSize(innerWidth, innerHeight, false);
+    this.camera.aspect = innerWidth / innerHeight;
+    this.camera.updateProjectionMatrix();
+  }
+
+  load(world: World, subject: Ship) {
+    for (const m of this.models.values()) {
+      this.scene.remove(m.root);
+      m.dispose();
+    }
+    this.models.clear();
+    for (const p of [this.smoke, this.foam, this.spray, this.flash]) p.clear();
+    this.ocean.reset();
+    for (const ship of world.ships) {
+      const m = new ShipModel(ship, LIVERIES[ship.team % LIVERIES.length]);
+      this.models.set(ship.id, m);
+      this.scene.add(m.root);
+    }
+    this.focus.set(subject.x, 0, subject.z);
+  }
+
+  /** Where a screen point meets the sea. */
+  pick(px: number, py: number): { x: number; z: number } {
+    const ndc = new THREE.Vector2((px / innerWidth) * 2 - 1, 1 - (py / innerHeight) * 2);
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, this.camera);
+    const { origin: o, direction: d } = ray.ray;
+    const t = d.y < -0.01 ? -o.y / d.y : 2000;
+    return { x: o.x + d.x * t, z: o.z + d.z * t };
+  }
+
+  /** Screen position of a point on the sea, in pixels. */
+  project(x: number, z: number, y = 0) {
+    const p = new THREE.Vector3(x, y, z).project(this.camera);
+    return { x: ((p.x + 1) / 2) * innerWidth, y: ((1 - p.y) / 2) * innerHeight };
+  }
+
+  handle(events: WorldEvent[], world: World, playerId: number) {
+    for (const e of events) {
+      if (e.type === 'gun') {
+        this.fireGun(e.x, e.y, e.z, e.bearing);
+        this.models.get(e.ship.id)?.kick(e.side, this.alongKeel(e.ship, e.x, e.z));
+        this.sound.gun(this.earshot(e.x, e.z));
+        if (e.ship.id === playerId) this.shake = Math.min(1, this.shake + 0.09);
+      } else if (e.type === 'splash') {
+        this.splash(e.x, e.z, e.big ? 1 : 0.35);
+        if (e.big) this.sound.splash(this.earshot(e.x, e.z));
+      } else if (e.type === 'hit') {
+        this.splinters(e.x, e.y, e.z, e.result.kind, world);
+        if (e.result.kind !== 'rig' && e.result.kind !== 'deck') this.sound.hit(this.earshot(e.x, e.z));
+        if (e.ship.id === playerId && e.result.kind !== 'deck') this.shake = Math.min(1, this.shake + 0.12);
+      } else if (e.type === 'mast' || e.type === 'collide') {
+        const at = e.type === 'mast' ? e.ship : e;
+        this.sound.timber(this.earshot(at.x, at.z));
+      }
+    }
+  }
+
+  private alongKeel(s: Ship, x: number, z: number) {
+    const f = forward(s.heading);
+    return (x - s.x) * f.x + (z - s.z) * f.z;
+  }
+
+  private earshot = (x: number, z: number) => Math.hypot(x - this.focus.x, z - this.focus.z);
+
+  private fireGun(x: number, y: number, z: number, brg: number) {
+    const dx = Math.sin(brg);
+    const dz = -Math.cos(brg);
+    const r = Math.random;
+    this.flash.add({ x: x + dx * 2, y, z: z + dz * 2, life: 0.13, size: 3.4, grow: 2, alpha: 1, color: [1, 0.72, 0.3] });
+    this.flash.add({ x: x + dx * 5, y, z: z + dz * 5, life: 0.09, size: 2.2, grow: 2, alpha: 0.9, color: [1, 0.55, 0.16] });
+    for (let i = 0; i < 11; i++) {
+      const push = 8 + r() * 42;
+      const g = 0.8 + r() * 0.16;
+      this.smoke.add({
+        x: x + dx * (1 + r() * 3),
+        y: y + r(),
+        z: z + dz * (1 + r() * 3),
+        vx: dx * push + (r() - 0.5) * 7,
+        vy: r() * 2.5,
+        vz: dz * push + (r() - 0.5) * 7,
+        drag: 2.3,
+        windage: 0.75,
+        life: 4.5 + r() * 6.5,
+        size: 1.2 + r() * 1.4,
+        grow: 6 + r() * 7,
+        alpha: 0.3 + r() * 0.16,
+        color: [g, g * 0.97, g * 0.91],
+        fadeIn: 0.03,
+      });
+    }
+  }
+
+  private splash(x: number, z: number, k: number) {
+    const r = Math.random;
+    const y = this.ocean.height(x, z);
+    for (let i = 0; i < 9 * k + 1; i++)
+      this.spray.add({
+        x: x + (r() - 0.5) * 1.5,
+        y,
+        z: z + (r() - 0.5) * 1.5,
+        vx: (r() - 0.5) * 4,
+        vy: (9 + r() * 13) * (0.5 + k * 0.5),
+        vz: (r() - 0.5) * 4,
+        gravity: 14,
+        life: 1.1 + r() * 0.7,
+        size: 0.7 + r() * 0.5,
+        grow: 1.9 * k,
+        alpha: 0.62,
+        color: [0.88, 0.94, 0.94],
+      });
+    this.foam.add({ x, y: y + 0.4, z, life: 3.5, size: 1, grow: 5 * k, alpha: 0.6, color: [0.8, 0.88, 0.88] });
+  }
+
+  private splinters(x: number, y: number, z: number, kind: string, world: World) {
+    const r = Math.random;
+    const cloth = kind === 'rig';
+    const n = kind === 'deck' ? 2 : kind === 'rake' ? 14 : cloth ? 4 : 9;
+    for (let i = 0; i < n; i++) {
+      const g = r();
+      this.spray.add({
+        x,
+        y,
+        z,
+        vx: (r() - 0.5) * 20,
+        vy: 3 + r() * 11,
+        vz: (r() - 0.5) * 20,
+        gravity: cloth ? 7 : 15,
+        life: 0.9 + r() * 0.8,
+        size: 0.28 + r() * 0.42,
+        grow: 0,
+        alpha: 1,
+        color: cloth ? [0.9, 0.85, 0.72] : [0.42 + g * 0.3, 0.27 + g * 0.2, 0.13 + g * 0.1],
+      });
+    }
+    if (kind === 'hull' || kind === 'rake') {
+      this.smoke.add({
+        x, y, z, vy: 1.5, drag: 1, windage: 0.5, life: 2.2, size: 1, grow: 4, alpha: 0.38, color: [0.42, 0.36, 0.3],
+        vx: world.wind.strength, vz: 0,
+      });
+    }
+  }
+
+  private wakes(world: World, dt: number) {
+    this.wakeClock += dt;
+    if (this.wakeClock < 0.09) return;
+    this.wakeClock = 0;
+    const r = Math.random;
+    const foam = (x: number, z: number, vx: number, vz: number, k: number, life: number, size: number, grow: number) =>
+      this.foam.add({
+        x: x + (r() - 0.5), y: this.ocean.height(x, z) + 0.35, z: z + (r() - 0.5),
+        vx, vz, drag: 0.7, life: life * (0.8 + r() * 0.4), size, grow, alpha: 0.5 * k, color: [0.72, 0.83, 0.84], fadeIn: 0.08,
+      });
+    for (const s of world.ships) {
+      if (s.status === 'sunk') continue;
+      const f = forward(s.heading);
+      const o = starboard(s.heading);
+      const L = s.spec.length / 2;
+      const B = s.spec.beam / 2;
+      const k = clamp(Math.abs(s.speed) / 9, 0, 1);
+      const end = s.speed >= 0 ? 1 : -1;
+      if (k > 0.05) {
+        for (const side of [-1, 1]) {
+          const bx = s.x + f.x * L * 0.86 * end + o.x * side * B * 0.5;
+          const bz = s.z + f.z * L * 0.86 * end + o.z * side * B * 0.5;
+          foam(bx, bz, o.x * side * 4.2 * k, o.z * side * 4.2 * k, k, 3.2, 0.8, 2.6);
+          const mx = s.x + f.x * L * (r() * 1.6 - 1) + o.x * side * B * 1.02;
+          const mz = s.z + f.z * L * (r() * 1.6 - 1) + o.z * side * B * 1.02;
+          foam(mx, mz, o.x * side, o.z * side, k * 0.6, 2.2, 0.7, 1.5);
+        }
+        foam(s.x - f.x * L * end, s.z - f.z * L * end, 0, 0, k, 9, B * 0.5, B * 0.75);
+      }
+      // Fallen masts and sinking hulls churn the water.
+      if (s.status === 'sinking')
+        for (let i = 0; i < 4; i++) {
+          const q = (r() * 2 - 1) * L;
+          const w = (r() * 2 - 1) * B * 1.5;
+          foam(s.x + f.x * q + o.x * w, s.z + f.z * q + o.z * w, 0, 0, 1, 5, 1.5, 5);
+        }
+      // Badly hurt ships trail smoke.
+      if (s.hull < 0.6 && r() < (0.6 - s.hull) * 1.2) {
+        const q = (r() - 0.6) * L;
+        const g = 0.2 + r() * 0.1;
+        this.smoke.add({
+          x: s.x + f.x * q, y: s.spec.deckHeight, z: s.z + f.z * q, vy: 4, drag: 0.35, windage: 0.8, life: 6, size: 1.5, grow: 7,
+          alpha: 0.26, color: [g, g * 0.95, g * 0.9], fadeIn: 0.1,
+        });
+      }
+    }
+  }
+
+  showAim(ship: Ship | null, side: Side, sol: Solution | null, ammo: AmmoId, ready: number) {
+    this.aim.update(ship, side, sol, ammo, ready);
+  }
+
+  render(world: World, subject: Ship, other: Ship | null, simDt: number, dt: number) {
+    // Follow the player, leaning towards the enemy so both stay in view.
+    const lean = { x: 0, z: 0 };
+    if (other) {
+      const dx = other.x - subject.x;
+      const dz = other.z - subject.z;
+      const d = Math.hypot(dx, dz) || 1;
+      const pull = Math.min(d * 0.4, this.zoomNow * 0.15) * clamp(2.6 - d / 260, 0, 1);
+      lean.x = (dx / d) * pull;
+      lean.z = (dz / d) * pull;
+    }
+    const ease = 1 - Math.exp(-dt * 2.2);
+    this.focus.x += (subject.x + lean.x - this.focus.x) * ease;
+    // Aim a little south of the ship so the panel along the bottom doesn't cover her.
+    this.focus.z += (subject.z + lean.z + this.zoomNow * 0.045 - this.focus.z) * ease;
+    this.zoomNow += (this.zoom - this.zoomNow) * (1 - Math.exp(-dt * 5));
+    this.shake *= Math.exp(-dt * 4);
+    const jolt = this.calm ? 0 : this.shake * this.shake * 2.2;
+    const t = performance.now() / 1000;
+    this.camera.position.set(
+      this.focus.x + Math.sin(t * 61) * jolt,
+      Math.sin(PITCH) * this.zoomNow,
+      this.focus.z + Math.cos(PITCH) * this.zoomNow + Math.cos(t * 53) * jolt,
+    );
+    this.camera.lookAt(this.focus.x, 0, this.focus.z);
+
+    const span = clamp(this.zoomNow * 0.62, 150, 620);
+    const cam = this.sun.shadow.camera;
+    if (Math.abs(cam.right - span) > 4) {
+      cam.left = cam.bottom = -span;
+      cam.right = cam.top = span;
+      cam.near = 50;
+      cam.far = 1600;
+      cam.updateProjectionMatrix();
+    }
+    // Snap the light to whole shadow texels so edges don't crawl as the camera follows.
+    const snap = (span * 2) / 4096;
+    const sx = Math.round(this.focus.x / snap) * snap;
+    const sz = Math.round(this.focus.z / snap) * snap;
+    this.sun.target.position.set(sx, 0, sz);
+    this.sun.position.set(sx - 420, 520, sz - 260);
+
+    this.ocean.update(simDt, world.wind, this.focus);
+    for (const m of this.models.values()) m.update(simDt, world.wind, this.ocean);
+    if (simDt > 0) this.wakes(world, simDt);
+    const wx = -Math.sin(world.wind.from) * 7 * world.wind.strength;
+    const wz = Math.cos(world.wind.from) * 7 * world.wind.strength;
+    for (const p of [this.smoke, this.foam, this.spray, this.flash]) p.update(simDt, wx, wz);
+
+    const o = new THREE.Object3D();
+    const n = Math.min(MAX_SHOTS, world.shots.length);
+    for (let i = 0; i < n; i++) {
+      const s = world.shots[i];
+      o.position.set(s.x, s.y, s.z);
+      o.lookAt(s.x + s.vx, s.y + s.vy, s.z + s.vz);
+      o.scale.setScalar(AMMO[s.ammo].pellets > 1 ? 0.45 : 1);
+      o.updateMatrix();
+      this.shots.setMatrixAt(i, o.matrix);
+    }
+    this.shots.count = n;
+    this.shots.instanceMatrix.needsUpdate = true;
+    this.renderer.render(this.scene, this.camera);
+  }
+}
+
+/** The firing arc, and an ellipse where the broadside would fall if fired now. It slides in and out with the roll. */
+class AimOverlay {
+  readonly group = new THREE.Group();
+  private arc: THREE.Mesh;
+  private edge: THREE.LineLoop;
+  private fall: THREE.Mesh;
+  private ring: THREE.Mesh;
+  private mats: THREE.MeshBasicMaterial[] = [];
+
+  constructor() {
+    const mat = (opacity: number) => {
+      const m = new THREE.MeshBasicMaterial({ transparent: true, opacity, depthTest: false, depthWrite: false, side: THREE.DoubleSide });
+      this.mats.push(m);
+      return m;
+    };
+    // A unit sector around +x (bearing 90 degrees), scaled to range.
+    const T = TUNING.gunnery.traverse;
+    const shape = [new THREE.Vector3()];
+    for (let i = 0; i <= 32; i++) {
+      const a = -T + (2 * T * i) / 32;
+      shape.push(new THREE.Vector3(Math.cos(a), 0, Math.sin(a)));
+    }
+    const tri: number[] = [];
+    for (let i = 1; i < shape.length - 1; i++) for (const p of [shape[0], shape[i], shape[i + 1]]) tri.push(p.x, p.y, p.z);
+    const arcGeo = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(tri, 3));
+    this.arc = new THREE.Mesh(arcGeo, mat(0.05));
+    const line = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.28, depthTest: false });
+    this.edge = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(shape), line);
+    this.fall = new THREE.Mesh(new THREE.CircleGeometry(1, 40).rotateX(-Math.PI / 2), mat(0.16));
+    this.ring = new THREE.Mesh(new THREE.RingGeometry(0.93, 1, 48).rotateX(-Math.PI / 2), mat(0.9));
+    for (const o of [this.arc, this.edge, this.fall, this.ring]) o.renderOrder = 3;
+    this.group.add(this.arc, this.edge, this.fall, this.ring);
+  }
+
+  update(ship: Ship | null, side: Side, sol: Solution | null, ammo: AmmoId, ready: number) {
+    this.group.visible = !!ship && !!sol;
+    if (!ship || !sol) return;
+    const G = TUNING.gunnery;
+    for (const o of [this.arc, this.edge]) {
+      o.position.set(ship.x, 1, ship.z);
+      o.rotation.y = -ship.heading + (side < 0 ? Math.PI : 0);
+      o.scale.setScalar(maxRange(ammo));
+    }
+    const range = Math.max(30, sol.landing.range);
+    const long = ((2 * AMMO[ammo].speed ** 2) / G.gravity) * G.sigmaElevation * AMMO[ammo].spread;
+    const wide = ship.spec.length * 0.36 * (1 - G.convergence) + range * G.sigmaBearing * AMMO[ammo].spread;
+    for (const o of [this.fall, this.ring]) {
+      o.position.set(sol.landing.x, 1, sol.landing.z);
+      o.rotation.y = -sol.bearing;
+      o.scale.set(wide, 1, Math.min(long, range * 0.7));
+    }
+    const color = !sol.bears ? 0xe5533d : ready > 0.02 ? 0xfff3cf : 0x8fa9ad;
+    for (const m of this.mats) m.color.set(color);
+  }
+}

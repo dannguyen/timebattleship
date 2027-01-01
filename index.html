@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Weather Gauge</title>
+    <meta name="claude:search" content="A 3D naval combat game for desktop browsers. Command a sailing frigate with helm, sails and broadsides against an AI captain, seen from a fixed overhead strategy-game camera. Wind, raking fire, falling masts and choice of shot decide the duel. Age of sail ship battle simulator." />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%275%27 fill=%27%230c2a31%27/%3E%3Cpath d=%27M15 4v17H6C7 14 10 8 15 4zM17 7c4 4 7 9 8 14h-8zM5 23h22l-4 5H9z%27 fill=%27%23f3ead4%27/%3E%3C/svg%3E" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Libre+Caslon+Text:ital,wght@0,400;0,700;1,400&display=swap" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body data-mode="menu">
+    <canvas id="sea"></canvas>
+
+    <div id="hud">
+      <section id="wind" aria-label="Wind and speed">
+        <svg id="rose" viewBox="-50 -50 100 100"></svg>
+        <div>
+          <strong id="speed">0 kn</strong>
+          <span id="point"></span>
+        </div>
+      </section>
+
+      <section id="foe" aria-label="Enemy ship">
+        <header><strong id="foe-name"></strong><span id="foe-range"></span></header>
+        <span id="foe-rate"></span>
+        <div id="foe-plan"></div>
+        <div class="bar"><i id="foe-resolve"></i></div>
+        <span id="foe-crew"></span>
+      </section>
+
+      <div id="log" aria-live="polite"></div>
+
+      <section id="sails" aria-label="Sail">
+        <div class="stack"><i></i><i></i><i></i></div>
+        <div><span id="sail-name"></span><span class="keys"><kbd>W</kbd> more <kbd>S</kbd> less</span></div>
+      </section>
+
+      <section id="mine" aria-label="Your ship">
+        <header><strong id="my-name"></strong><span id="my-crew"></span></header>
+        <div id="my-plan"></div>
+        <div class="bar"><i id="my-resolve"></i></div>
+      </section>
+
+      <section id="ammo" aria-label="Shot"></section>
+      <div id="pointer" hidden></div>
+    </div>
+
+    <main id="menu">
+      <h1>Weather Gauge</h1>
+      <p class="lede">You have the frigate Resolve, 36 guns. Choose who you meet.</p>
+      <div id="foes"></div>
+      <dl>
+        <div><dt><kbd>A</kbd> <kbd>D</kbd></dt><dd>Helm to port, starboard</dd></div>
+        <div><dt><kbd>W</kbd> <kbd>S</kbd></dt><dd>Set or take in sail</dd></div>
+        <div><dt>Mouse</dt><dd>Lay the guns: side and range</dd></div>
+        <div><dt>Click or <kbd>Space</kbd></dt><dd>Fire the whole broadside</dd></div>
+        <div><dt>Right-click or <kbd>F</kbd></dt><dd>Rolling fire, slower but truer</dd></div>
+        <div><dt><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></dt><dd>Round, chain, grape</dd></div>
+        <div><dt>Wheel, or <kbd>−</kbd> <kbd>+</kbd></dt><dd>Zoom</dd></div>
+        <div><dt><kbd>P</kbd> <kbd>M</kbd> <kbd>T</kbd></dt><dd>Pause, mute, hold to speed up time</dd></div>
+      </dl>
+      <p class="advice">You can’t sail into the shaded part of the wind rose, and a slow tack will leave you stuck there. Shot through the stern does the most harm. The aiming ring moves as the ship rolls, so fire when it crosses her.</p>
+    </main>
+
+    <div id="verdict" role="dialog" aria-labelledby="verdict-title" hidden>
+      <h2 id="verdict-title"></h2>
+      <p id="verdict-text"></p>
+      <div><button id="again">Fight her again</button><button id="back">Choose another</button></div>
+    </div>
+    <div id="paused" hidden>Paused <span><kbd>P</kbd> to resume</span> <button id="quit">Leave the action</button></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

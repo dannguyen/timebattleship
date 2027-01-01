@@ -35,7 +35,7 @@ export const OPPONENTS: Opponent[] = [
     id: 'heavy',
     name: 'Leviatán',
     blurb: 'A third more guns and thick sides. Don’t trade broadsides with her.',
-    stubbornness: 1.05,
+    stubbornness: 0.9,
     ai: { aimError: 0.05, reaction: 0.7, preferRange: 130 },
   },
 ];

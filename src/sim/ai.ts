@@ -111,7 +111,7 @@ export function createCaptain(opts: AiOptions): Controller {
 function wantsToRun(me: Ship, foe: Ship): boolean {
   const mine = pressure(me) / me.stubbornness;
   const theirs = pressure(foe) / foe.stubbornness;
-  return (mine > 0.7 && mine > theirs + 0.25 && rigFrac(me) > 0.6) || gunsAlive(me) < 0.2;
+  return (mine > 0.82 && mine > theirs + 0.3 && rigFrac(me) > 0.6) || gunsAlive(me) < 0.15;
 }
 
 function chooseAmmo(me: Ship, foe: Ship, dist: number, fleeing: boolean): AmmoId {

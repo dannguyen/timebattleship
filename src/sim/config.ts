@@ -65,7 +65,7 @@ export const TUNING = {
     leakRepair: 0.000016,
     rudderRepair: 0.008,
     casualtiesPerMetre: 0.088,
-    gunKill: 0.2,
+    gunKill: 0.08,
   },
 
   /** Ships further apart than this lose contact and the action ends. */
