@@ -375,6 +375,47 @@ describe('the fleet', () => {
     for (let i = 0; i < 500; i++) strikeShip(s, { ...shell('he', -17), ammo: 'round', weight: 42, shell: false, vx: 130 }, 1 / 60, new Rng(i));
     expect(s.hull).toBeGreaterThan(0.99);
   });
+  it('lets a broadside alongside kill men and wreck gear, but not touch her vitals', () => {
+    const fire = (volleys: number) => {
+      const world = new World(5);
+      const foe = createShip(1, 0, 'target', SPECS.yamato, { x: 110, z: 0, heading: 0 }, world.rng);
+      const me = createShip(2, 1, 'shooter', SPECS.victory, { x: 0, z: 0, heading: 0 }, world.rng);
+      foe.speed = me.speed = 0;
+      foe.cmd.sail = me.cmd.sail = 0;
+      foe.secondary.forEach((m) => (m.timer = 1e9));
+      world.add(foe);
+      world.add(me);
+      for (let v = 0; v < volleys; v++) {
+        for (const g of me.guns[1]) g.timer = 0;
+        me.crew = me.spec.crew;
+        foe.x = 110;
+        foe.z = me.x = me.z = foe.heading = me.heading = foe.speed = me.speed = 0;
+        me.cmd.aim = { x: 110, z: 0, y: 13 };
+        me.cmd.fire = { side: 1, rolling: false };
+        for (let i = 0; i < 60 * 5; i++) world.step();
+        world.events = [];
+      }
+      return foe;
+    };
+    const once = fire(1);
+    const often = fire(20);
+    if (import.meta.env.VERBOSE)
+      for (const s of [once, often]) console.log('broadsides:', JSON.stringify({ lost: s.spec.crew - s.crew, director: s.director.toFixed(2), mounts: s.secondary.filter((m) => m.hp <= 0).length, hull: s.hull.toFixed(3), flood: s.flood.toFixed(3) }));
+    expect(once.spec.crew - once.crew).toBeGreaterThan(10);
+    expect(once.spec.crew - once.crew).toBeLessThan(120);
+    expect(often.director).toBeLessThan(0.7);
+    expect(often.secondary.some((m) => m.hp <= 0)).toBe(true);
+    expect(often.hull).toBeGreaterThan(0.95);
+    expect(often.guns[1].every((g) => g.alive)).toBe(true);
+    expect(often.status).toBe('fighting');
+  });
+  it('holds flooding from a holed bow behind the bulkheads', () => {
+    const s = make('yamato', 0);
+    for (let i = 0; i < 400; i++) strikeShip(s, { owner: 9, ammo: 'round', weight: 32, shell: false, x: -8, y: 1, z: -100, vx: 130, vy: 0, vz: 0, travelled: 60, dead: false }, 1 / 60, new Rng(i));
+    for (let i = 0; i < 60 * 300; i++) workShip(s, 1 / 60);
+    expect(s.flood).toBeGreaterThan(0.03);
+    expect(s.flood).toBeLessThanOrEqual(0.2);
+  });
   it('keeps turrets from swinging through the upperworks', () => {
     const s = make('yamato', 0);
     const settle = (deg: number) => {

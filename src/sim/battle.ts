@@ -118,7 +118,7 @@ export const FLEET: Entry[] = [
   {
     id: 'yamato',
     names: ['Yamato', 'Musashi'],
-    blurb: 'The heaviest battleship ever built. Nine 18-inch guns, each shell a ton and a third, and ten smaller mounts that pick their own targets. Nothing under sail can hurt her, or outrun her, or survive being run down by her.',
+    blurb: 'The heaviest battleship ever built. Nine 18-inch guns, each shell a ton and a third, and ten smaller mounts that pick their own targets. Nothing under sail can sink her or outrun her, but shot will kill men and wreck gear on her upperworks. Keep them off.',
     stubbornness: 1.3,
     ai: { aimError: 0.02, reaction: 0.5, preferRange: 1800 },
   },
@@ -180,8 +180,11 @@ export function createBattle(ownId: SpecId, foes: SpecId | SpecId[], seed: numbe
     const e = entry(id);
     const name = used.has(e.names[1]) ? spare.shift()! : e.names[1];
     used.add(name);
-    const astern = (i % file) * Math.max(105, longest * 1.3);
-    const out = Math.floor(i / file) * Math.max(110, longest) * away;
+    const column = Math.floor(i / file);
+    // A cable between ships and more between columns, staggered, and nobody keeps station perfectly.
+    const stray = () => (i ? rng.range(-25, 25) : 0);
+    const astern = ((i % file) + (column % 2) * 0.5) * Math.max(200, longest * 1.7) + stray();
+    const out = (column * Math.max(320, longest * 2) + stray()) * away;
     const at = { x: ex - ahead.x * astern + abeam.x * out, z: ez - ahead.z * astern + abeam.z * out, heading };
     const ship = createShip(2 + i, 1, name, SPECS[id], at, rng);
     ship.stubbornness = e.stubbornness;

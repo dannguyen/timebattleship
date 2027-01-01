@@ -91,6 +91,24 @@ export const TUNING = {
     leak: 0.0012,
   },
 
+  /** A battleship outside her armour: thin plating, a tower full of men, and guns in light shields. */
+  soft: {
+    /** The belt covers her between these points, as shares of length from midships. */
+    beltFrom: -0.29,
+    beltTo: 0.285,
+    casualties: 1.1,
+    shellCasualties: 4,
+    /** Share of the rangefinders and directors lost to an 18-pound ball. */
+    director: 0.004,
+    mount: 0.11,
+    /** Chance per step of hitting someone in the open, by a ball and by a grapeshot pellet. */
+    deckBall: 0.02,
+    deckGrape: 0.03,
+    leak: 0.00005,
+    /** Watertight bulkheads hold flooding from the ends to this. */
+    floodCap: 0.2,
+  },
+
   shell: {
     hull: 2.4,
     casualties: 6,

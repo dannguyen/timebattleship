@@ -1,4 +1,4 @@
-import { createCaptain } from './sim/ai';
+import { aimHigh, createCaptain } from './sim/ai';
 import { FLEET, MAX_ENEMIES, createBattle, entry, fleetOf, outcome, type Battle, type Outcome } from './sim/battle';
 import { TUNING, type AmmoId } from './sim/config';
 import { leadOn, masked, sideOf, solve } from './sim/gunnery';
@@ -70,6 +70,7 @@ function startBattle() {
   battle = createBattle(own, foes, newSeed());
   target = battle.enemies[0];
   shutWarned = false;
+  dazed = false;
   bounced = { me: 0, foe: 0, told: false };
   ended = 0;
   follow = touch ? { x: 0, z: 0 } : null;
@@ -349,6 +350,7 @@ function report(events: WorldEvent[]) {
     if (e.type === 'hit' && e.result.kind === 'rake') mine(e.ship) ? raked++ : raking++;
     if (e.type === 'hit' && e.result.kind === 'armour') mine(e.ship) ? bounced.me++ : bounced.foe++;
     // When she blows up, the masts go without saying.
+    if (e.type === 'hit' && e.result.mountLost) mine(e.ship) ? hud.say('One of our gun mounts is wrecked!', 'bad') : hud.say(`${she(e.ship)}${many ? ' has' : '’s'} lost a gun mount!`, 'good');
     if (e.type === 'mast' && !e.ship.blownUp) {
       const m = e.ship.spec.masts[e.index].name;
       if (mine(e.ship)) hud.say(`Our ${m} has gone by the board!`, 'bad');
@@ -370,6 +372,10 @@ function report(events: WorldEvent[]) {
     bounced.told = true;
     hud.say('Our shot’s bouncing off her!', 'bad');
   }
+  if (!dazed && player.director < 0.7) {
+    dazed = true;
+    hud.say('Rangefinders are smashed. Our shooting’s going wild.', 'bad');
+  }
   if (!shutWarned && (portsShut(player, 1) || portsShut(player, -1))) {
     shutWarned = true;
     hud.say('Lower lee ports are under water. Take in sail to open them.', 'bad');
@@ -386,6 +392,7 @@ function report(events: WorldEvent[]) {
 }
 const lastRake = { me: -99, foe: -99 };
 let shutWarned = false;
+let dazed = false;
 let bounced = { me: 0, foe: 0, told: false };
 
 function finish(o: Outcome) {
@@ -442,6 +449,7 @@ function frame(now: number) {
     const held = (...codes: string[]) => (codes.some((c) => keys.has(c)) ? 1 : 0);
     player.cmd.helm = held('KeyD', 'ArrowRight') - held('KeyA', 'ArrowLeft');
     updateAim();
+    player.cmd.aim.y = aimHigh(target, player.ammo);
   }
   for (owed += simDt; owed >= TUNING.dt; owed -= TUNING.dt) world.step();
   const events = world.events;

@@ -713,7 +713,14 @@ export class ShipModel {
         m.position.z = h.out + (spec.form === 'raft' ? 1.6 * Math.max(back, s.guns[1][i].timer > 2 ? 0.9 : 0) : 3 * back * back);
       });
     });
-    this.small.forEach((g, i) => (g.rotation.y = -(s.secondary[i].bearing - s.heading)));
+    this.small.forEach((g, i) => {
+      g.rotation.y = -(s.secondary[i].bearing - s.heading);
+      // A wrecked mount slumps in its ring.
+      if (s.secondary[i].hp <= 0) {
+        g.rotation.z = 0.28;
+        g.position.y = spec.secondary[i].y - 0.7;
+      }
+    });
     if (!this.plain) for (const side of [-1, 1] as const) this.drawGuns(side, dt);
     if (!this.plain) this.drawFlag(dt, to);
   }

@@ -352,7 +352,10 @@ export class Scene {
   private splinters(x: number, y: number, z: number, kind: string, world: World) {
     const r = Math.random;
     const cloth = kind === 'rig';
-    if (kind === 'armour') {
+    if (kind === 'steel')
+      for (let i = 0; i < 3; i++)
+        this.smoke.add({ x, y, z, vx: (r() - 0.5) * 8, vy: 2 + r() * 4, vz: (r() - 0.5) * 8, drag: 1.2, windage: 0.6, life: 1.6 + r() * 1.6, size: 1.2, grow: 4, alpha: 0.45, color: [0.28, 0.28, 0.29], fadeIn: 0.05 });
+    if (kind === 'armour' || kind === 'steel') {
       for (let i = 0; i < 10; i++)
         this.flash.add({ x, y, z, vx: (r() - 0.5) * 34, vy: 3 + r() * 16, vz: (r() - 0.5) * 34, gravity: 16, life: 0.35 + r() * 0.45, size: 0.55, grow: -0.5, alpha: 1, color: [1, 0.75, 0.35] });
       return;
@@ -445,6 +448,16 @@ export class Scene {
           const w = (r() * 2 - 1) * B * 1.5;
           foam(s.x + f.x * q + o.x * w, s.z + f.z * q + o.z * w, 0, 0, 1, 5, 1.5, 5);
         }
+      // Wrecked mounts and a shot-up bridge smoulder.
+      if (s.spec.secondary.length && r() < 0.5) {
+        const wrecks = s.spec.secondary.filter((_, i) => s.secondary[i].hp <= 0).map((m) => ({ f: m.f, s: m.s, y: m.y }));
+        if (s.director < 0.7) wrecks.push({ f: 5, s: 0, y: 30 });
+        const w = wrecks[(r() * wrecks.length) | 0];
+        if (w) {
+          const g = 0.14 + r() * 0.1;
+          this.smoke.add({ x: s.x + f.x * w.f + o.x * w.s, y: w.y + 1, z: s.z + f.z * w.f + o.z * w.s, vy: 5, drag: 0.35, windage: 0.85, life: 4 + r() * 3, size: 1.6, grow: 5, alpha: 0.35, color: [g, g, g], fadeIn: 0.1 });
+        }
+      }
       // Badly hurt ships trail smoke.
       if (s.hull < 0.6 && r() < (0.6 - s.hull) * 1.2) {
         const q = (r() - 0.6) * L;

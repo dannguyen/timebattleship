@@ -39,7 +39,8 @@ export interface Command {
   /** Index into TUNING.sailing.levels. */
   sail: number;
   ammo: AmmoId;
-  aim: { x: number; z: number };
+  /** With a height, when there is something better to hit than the waterline. */
+  aim: { x: number; z: number; y?: number };
   fire: { side: Side; rolling: boolean } | null;
 }
 
@@ -79,7 +80,9 @@ export interface Ship {
   guns: Record<Side, Gun[]>;
   /** Compass bearing each turret points along, and each of the smaller mounts. */
   turrets: number[];
-  secondary: { bearing: number; timer: number }[];
+  secondary: { bearing: number; timer: number; hp: number }[];
+  /** Rangefinders, directors and the people who work them, 1 = all well. */
+  director: number;
   ammo: AmmoId;
   crew: number;
   /** Resolve at which this crew gives up: bigger = more stubborn. */
@@ -144,7 +147,8 @@ export function createShip(
     masts: spec.masts.map(() => ({ hp: 1, sail: 1, standing: true })),
     guns: { [-1]: battery(), [1]: battery() } as Record<Side, Gun[]>,
     turrets: spec.turrets.map((t) => wrap(at.heading + (t.stops ? t.blindAt + Math.PI : Math.PI / 2))),
-    secondary: spec.secondary.map((m) => ({ bearing: wrap(at.heading + m.face), timer: rng.range(0, 3) })),
+    secondary: spec.secondary.map((m) => ({ bearing: wrap(at.heading + m.face), timer: rng.range(0, 3), hp: 1 })),
+    director: 1,
     ammo: spec.ammo[0],
     crew: spec.crew,
     stubbornness: 1,
@@ -315,7 +319,8 @@ export function workShip(s: Ship, dt: number) {
   const D = TUNING.damage;
   s.leak = Math.max(0, s.leak - D.leakRepair * hands * dt * 10);
   const inflow = s.leak + (s.hull < 0.25 ? (0.25 - s.hull) * D.floodFromHull * 4 : 0);
-  s.flood = clamp(s.flood + (inflow - D.pumpRate * hands) * dt, 0, 1);
+  const bulkheads = s.spec.form === 'steel' && s.hull > 0.5 ? Math.max(s.flood, TUNING.soft.floodCap) : 1;
+  s.flood = clamp(s.flood + (inflow - D.pumpRate * hands) * dt, 0, bulkheads);
   if (s.fire > 0) {
     const F = TUNING.fire;
     s.fire = clamp(s.fire + (s.fire * F.growth - F.fight * hands) * dt, 0, 1);

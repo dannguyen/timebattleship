@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_ENEMIES, createBattle, outcome } from '../src/sim/battle';
+import { MAX_ENEMIES, createBattle, fleetOf, outcome } from '../src/sim/battle';
 import { brawl } from './play';
 
 describe('a squadron', () => {
@@ -21,4 +21,11 @@ describe('a squadron', () => {
   });
   brawl('monitor', ['threedecker', 'seventyfour', 'seventyfour']);
   brawl('frigate', ['sloop', 'sloop']);
+});
+
+it('arrives in open order', () => {
+  for (const n of [3, 12, 60]) {
+    const { enemies } = createBattle('yamato', fleetOf(n), 9);
+    for (const a of enemies) for (const b of enemies) if (a !== b) expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeGreaterThan(140);
+  }
 });

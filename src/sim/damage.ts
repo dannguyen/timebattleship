@@ -8,7 +8,7 @@ const D = TUNING.damage;
 /** Pounds. Shells past this are a battleship's, and shrug off a mast. */
 const HEAVY = 500;
 
-export type HitKind = 'hull' | 'rake' | 'rig' | 'deck' | 'glance' | 'armour';
+export type HitKind = 'hull' | 'rake' | 'rig' | 'deck' | 'glance' | 'armour' | 'steel';
 
 export interface HitResult {
   kind: HitKind;
@@ -18,6 +18,7 @@ export interface HitResult {
   rudderLost: boolean;
   exploded: boolean;
   wheelLost: boolean;
+  mountLost: boolean;
   stops: boolean;
 }
 
@@ -54,6 +55,11 @@ export function strikeShip(ship: Ship, shot: Shot, dt: number, rng: Rng): HitRes
     const t = i / steps;
     const p = { s: from.s + (to.s - from.s) * t, y: from.y + (to.y - from.y) * t, f: from.f + (to.f - from.f) * t };
     const hw = halfWidth(spec, p.f);
+    if (spec.form === 'steel') {
+      const hit = hitSteel(ship, shot, p, hw, rng);
+      if (hit) return hit;
+      continue;
+    }
     if (spec.armour) {
       if (hitsPlate(ship, p, hw)) return hitArmour(ship, shot, p, rng);
       continue;
@@ -81,6 +87,7 @@ const result = (kind: HitKind, stops = true): HitResult => ({
   rudderLost: false,
   exploded: false,
   wheelLost: false,
+  mountLost: false,
   stops,
 });
 
@@ -97,11 +104,10 @@ function destroyGun(ship: Ship, side: Side, g: Gun) {
 
 /** Is there iron here? A monitor is a raft with almost nothing above it, so most shot passes over. */
 function hitsPlate(ship: Ship, p: Local, hw: number): boolean {
-  const { deckHeight: d, turrets, house, pilotF } = ship.spec;
+  const { deckHeight: d, turrets, pilotF } = ship.spec;
   if (p.y > -0.5 && p.y < d && hw > 0 && Math.abs(p.s) < hw) return true;
   if (p.y < d) return false;
   if (turrets.some((t) => p.y < d + t.base + t.height && Math.hypot(p.s, p.f - t.f) < t.radius)) return true;
-  if (house && p.y < house.top && Math.abs(p.s) < house.half && p.f > house.from && p.f < house.to) return true;
   return !!pilotF && p.y < d + 1.2 && Math.abs(p.s) < 1.4 && Math.abs(p.f - pilotF) < 1.7;
 }
 
@@ -119,6 +125,65 @@ function hitArmour(ship: Ship, shot: Shot, p: Local, rng: Rng): HitResult {
   // A great shell that gets in bursts among the men behind the plate.
   if (shot.weight > HEAVY) res.casualties += kill(ship, Math.round(60 * harm * rng.range(0.3, 1.5)));
   return res;
+}
+
+/** Only the vitals of a battleship are behind thick armour. The rest is thin plate, glass and people. */
+function hitSteel(ship: Ship, shot: Shot, p: Local, hw: number, rng: Rng): HitResult | null {
+  const S = TUNING.soft;
+  const { deckHeight: d, length: L, turrets, house, secondary } = ship.spec;
+  const a = AMMO[shot.ammo];
+  const grape = shot.ammo === 'grape';
+  const heft = shot.weight / 18;
+  const blow = a.punch * Math.sqrt(heft) * clamp(1.1 - shot.travelled / a.carry, 0.2, 1);
+  const hurt = (k: number) => {
+    const shell = shot.shell ? S.shellCasualties * Math.sqrt(heft) * a.charge : 0;
+    return kill(ship, grape ? (rng.chance(0.3) ? 1 : 0) : Math.round((S.casualties * blow + shell) * k * rng.range(0, 1.8)));
+  };
+  const soft = () => {
+    const res = result('steel');
+    res.exploded = shot.shell;
+    if (shot.shell) ship.fire = Math.max(ship.fire, Math.min(0.3, ship.fire + 0.004 * blow));
+    return res;
+  };
+
+  if (p.y < d) {
+    if (p.y < -0.5 || hw === 0 || Math.abs(p.s) >= hw) return null;
+    const belt = p.f > S.beltFrom * L && p.f < S.beltTo * L;
+    // It takes a heavy ball, close in, to hole even the thin plating.
+    if (belt || shot.weight > HEAVY || blow < 1) return hitArmour(ship, shot, p, rng);
+    const res = soft();
+    res.casualties = hurt(0.3);
+    if (ship.hull > 0.7) ship.hull -= 0.0005 * blow;
+    if (p.y < 1.7) ship.leak += S.leak * blow;
+    return res;
+  }
+
+  if (turrets.some((t) => p.y < d + t.base + t.height && Math.hypot(p.s, p.f - t.f) < t.radius)) return hitArmour(ship, shot, p, rng);
+  for (let i = 0; i < secondary.length; i++) {
+    const m = secondary[i];
+    const state = ship.secondary[i];
+    if (p.y > m.y + 1.8 || Math.hypot(p.s - m.s, p.f - m.f) > m.radius) continue;
+    const res = soft();
+    res.casualties = hurt(state.hp > 0 ? 1 : 0.3);
+    if (!grape && state.hp > 0) {
+      state.hp -= (S.mount * blow * (shot.shell ? 1.6 : 1)) / (m.radius / 2.3);
+      res.mountLost = state.hp <= 0;
+    }
+    return res;
+  }
+  if (house && p.y < house.top && Math.abs(p.s) < house.half && p.f > house.from && p.f < house.to) {
+    const res = shot.weight > HEAVY ? hitArmour(ship, shot, p, rng) : soft();
+    res.casualties += hurt(1);
+    if (!grape) ship.director = Math.max(0, ship.director - S.director * blow * (shot.shell ? 1.6 : 1));
+    return res;
+  }
+  // Light guns' crews have nothing in front of them.
+  if (p.y < d + 2.5 && Math.abs(p.s) < hw && rng.chance(grape ? S.deckGrape : S.deckBall)) {
+    const res = result('deck', grape);
+    res.casualties = kill(ship, 1);
+    return res;
+  }
+  return null;
 }
 
 /** Paddle boxes stand out from the side with the wheels inside. Shot smashes floats and carries on. */

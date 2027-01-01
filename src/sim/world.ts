@@ -2,7 +2,7 @@ import { TUNING } from './config';
 import { friendInTheWay } from './ai';
 import { dropMast, showerShip, strikeShip, type HitResult } from './damage';
 import { orderFire, serveGuns, serveSecondary, type Shot } from './gunnery';
-import { Rng, forward, wrap } from './math';
+import { Rng, forward, starboard, wrap } from './math';
 import { pressure, sailShip, workShip, type Ship, type Side, type Wind } from './ship';
 import { halfWidth } from './specs';
 
@@ -92,7 +92,7 @@ export class World {
       if (ship.status === 'fighting') this.fight(ship, dt);
       this.checkFate(ship, dt);
     }
-    this.collide();
+    this.collide(dt);
     this.flyShots(dt);
   }
 
@@ -184,7 +184,7 @@ export class World {
   }
 
   /** Hulls are chains of circles; overlapping ones shove the ships apart. */
-  private collide() {
+  private collide(dt: number) {
     for (let i = 0; i < this.ships.length; i++)
       for (let j = i + 1; j < this.ships.length; j++) {
         const a = this.ships[i];
@@ -219,6 +219,12 @@ export class World {
         a.z -= nz * depth * ka;
         b.x += nx * depth * kb;
         b.z += nz * depth * kb;
+        // Ships lying locked together are fended off, bows swinging apart until one can sail clear.
+        for (const [s, f, way] of [[a, fa, 1], [b, fb, -1]] as const) {
+          const towards = (f.x * nx + f.z * nz) * way;
+          const o = starboard(s.heading);
+          if (Math.abs(s.speed) < 2 && towards > -0.25) s.heading = wrap(s.heading - Math.sign((o.x * nx + o.z * nz) * way || 1) * 0.07 * dt);
+        }
         const closing = (fa.x * a.speed - fb.x * b.speed) * nx + (fa.z * a.speed - fb.z * b.speed) * nz;
         if (closing <= 0) continue;
         // Each ship loses the part of her way that was carrying her into the other.

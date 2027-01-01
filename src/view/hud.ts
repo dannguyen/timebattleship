@@ -23,6 +23,8 @@ class DeckPlan {
   private rudder: SVGElement;
   private wheels: [Side, SVGElement][] = [];
   private turrets: SVGElement[] = [];
+  private mounts: SVGElement[] = [];
+  private tower: SVGElement | null = null;
 
   constructor(
     host: Element,
@@ -55,7 +57,8 @@ class DeckPlan {
       svg('path', { d: `M${-t.f} 0L${-t.f - half / Math.tan(t.blind)} ${-half}L${-L / 2 + 5} ${-half * 0.7}V${half * 0.7}L${-t.f - half / Math.tan(t.blind)} ${half}Z`, class: 'blind' }, root);
       svg('rect', { x: -s.pilotF - 1.7, y: -1.4, width: 3.4, height: 2.8, class: 'turret' }, root);
     }
-    for (const m of s.secondary) svg('circle', { cx: -m.f, cy: m.s, r: m.radius * 0.8, class: 'turret' }, root);
+    if (s.house) this.tower = svg('rect', { x: -14, width: 12, y: -4, height: 8, rx: 2, class: 'wheel' }, root);
+    for (const m of s.secondary) this.mounts.push(svg('circle', { cx: -m.f, cy: m.s, r: m.radius * 0.8, class: 'wheel' }, root));
     // One set of guns, whichever side they serve, turning with the gunhouse.
     s.turrets.forEach((t, k) => {
       const house = svg('g', {}, root);
@@ -98,6 +101,9 @@ class DeckPlan {
     // The plan has the bow to the left, so a relative bearing of zero points there.
     this.turrets.forEach((e, k) => e.setAttribute('transform', `translate(${-s.spec.turrets[k].f} 0) rotate(${180 - deg(wrap(s.turrets[k] - s.heading))}) scale(1 -1)`));
     s.masts.forEach((m, i) => (this.masts[i].dataset.s = !m.standing ? 'lost' : m.hp < 0.45 || m.sail < 0.5 ? 'hurt' : 'ok'));
+    const grade = (hp: number) => (hp <= 0 ? 'lost' : hp < 0.6 ? 'hurt' : 'ok');
+    this.mounts.forEach((e, i) => (e.dataset.s = grade(s.secondary[i].hp)));
+    if (this.tower) this.tower.dataset.s = s.director < 0.3 ? 'lost' : s.director < 0.7 ? 'hurt' : 'ok';
     for (const [side, e] of this.wheels) e.dataset.s = s.wheels[side] <= 0 ? 'lost' : s.wheels[side] < 0.6 ? 'hurt' : 'ok';
     this.hull.style.fill = `color-mix(in oklab, var(--wound) ${Math.round((1 - s.hull) * 100)}%, ${s.spec.armour ? '#66727a' : 'var(--timber)'})`;
     const h = s.spec.beam * s.flood;

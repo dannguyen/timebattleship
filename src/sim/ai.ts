@@ -37,8 +37,9 @@ interface Plan {
   score: number;
 }
 
-const HORIZON = 24;
-const STEP = 2;
+const NEAR = { step: 2, horizon: 24 };
+/** Far off she must look past the cost of a tack, or she'd hold the wrong one for ever. */
+const FAR = { step: 5, horizon: 75 };
 
 /**
  * A captain. Several times a second it imagines sailing each possible course with
@@ -105,7 +106,7 @@ export function createCaptain(opts: AiOptions): Controller {
     const lead = { x: foe.x + v.x * foe.speed * flight, z: foe.z + v.z * foe.speed * flight };
     const b = bearing(lead.x - me.x, lead.z - me.z) + err.brg;
     const r = Math.hypot(lead.x - me.x, lead.z - me.z) * (1 + err.range);
-    me.cmd.aim = { x: me.x + Math.sin(b) * r, z: me.z - Math.cos(b) * r };
+    me.cmd.aim = { x: me.x + Math.sin(b) * r, z: me.z - Math.cos(b) * r, y: aimHigh(foe, me.ammo) };
 
     const side: Side = offBeam(me, 1, lead) ** 2 < offBeam(me, -1, lead) ** 2 ? 1 : -1;
     const sol = solve(me, side, me.cmd.aim, me.ammo);
@@ -137,6 +138,9 @@ export function friendInTheWay(world: World, me: Ship, at: { x: number; z: numbe
   });
 }
 
+/** Her belt turns anything, so gunners lay for a battleship's upperworks. */
+export const aimHigh = (foe: Ship, ammo: AmmoId) => (foe.spec.form === 'steel' && ammo !== 'ap' ? foe.spec.deckHeight + 4.5 : undefined);
+
 function wantsToRun(me: Ship, foe: Ship): boolean {
   const mine = pressure(me) / me.stubbornness;
   const theirs = pressure(foe) / foe.stubbornness;
@@ -150,7 +154,10 @@ function chooseAmmo(me: Ship, foe: Ship, dist: number, fleeing: boolean): AmmoId
   // High explosive bursts on the outside of thick armour.
   if (me.spec.ammo.includes('ap')) return foe.spec.armour > 20 ? 'ap' : 'he';
   // Chain and grape only rattle on iron.
-  if (firesShell(me.spec) || foe.spec.armour) return 'round';
+  if (firesShell(me.spec)) return 'round';
+  // Sweep a battleship's open decks when alongside her.
+  if (foe.spec.form === 'steel' && dist < 75 + foe.spec.beam / 2) return 'grape';
+  if (foe.spec.armour) return 'round';
   if (fleeing) return 'chain';
   if (dist < 65) return 'grape';
   const fresh = pressure(foe) < 0.2 && foe.masts.every((m) => m.standing);
@@ -196,8 +203,9 @@ function imagine(world: World, me: Ship, foe: Ship, others: Ship[], heading: num
   const fv = foe.speed;
   const steaming = underSteam(me);
   const sail = steaming ? me.sail : fleeing ? 1 : Math.max(me.sail, 0.72);
+  const { step: STEP, horizon } = !fleeing && !isLong(prefer) && Math.hypot(fx - x, fz - z) > 450 ? FAR : NEAR;
   let score = 0;
-  for (let t = STEP; t <= HORIZON; t += STEP) {
+  for (let t = STEP; t <= horizon; t += STEP) {
     const off = wrap(heading - h);
     const way = Math.abs(off) < 25 * DEG ? Math.sign(off) : turn;
     const turned = turnAuthority(me, speed) * STEP;
@@ -218,7 +226,7 @@ function imagine(world: World, me: Ship, foe: Ship, others: Ship[], heading: num
     const toFoe = bearing(dx, dz);
     const rel = wrap(toFoe - h); // foe as seen from my bow
     const back = wrap(toFoe + Math.PI - fh); // me as seen from hers
-    const weight = Math.exp(-t / 16);
+    const weight = Math.exp((-t * 1.5) / horizon);
 
     let now = 0;
     const room = Math.max(42, 0.36 * (me.spec.length + foe.spec.length));
@@ -227,7 +235,8 @@ function imagine(world: World, me: Ship, foe: Ship, others: Ship[], heading: num
     for (const o of others) {
       const od = forward(o.heading);
       const q = Math.hypot(o.x + od.x * o.speed * t - x, o.z + od.z * o.speed * t - z);
-      const berth = Math.max(85, 0.5 * (me.spec.length + o.spec.length));
+      // Keep open order on the way in and close up only to fight.
+      const berth = Math.max(r > 500 ? 170 : 95, 0.5 * (me.spec.length + o.spec.length));
       if (q < berth) now -= 2.6 * (1 - q / berth);
     }
     // Lying in irons is the worst place to be.

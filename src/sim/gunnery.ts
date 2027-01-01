@@ -66,7 +66,7 @@ export interface Solution {
 }
 
 /** What the battery would do if fired this instant. The player's aiming marker and the guns share this. */
-export function solve(s: Ship, side: Side, aim: { x: number; z: number }, ammo: AmmoId, mount = -1): Solution {
+export function solve(s: Ship, side: Side, aim: Ship['cmd']['aim'], ammo: AmmoId, mount = -1): Solution {
   const turrets = s.spec.turrets;
   if (turrets.length && mount < 0) {
     // Speak for the first turret that can shoot.
@@ -75,18 +75,19 @@ export function solve(s: Ship, side: Side, aim: { x: number; z: number }, ammo: 
   }
   const a = AMMO[ammo];
   const at = mount < 0 ? s : turretAt(s, mount);
+  const high = aim.y ?? a.aimHeight;
   const off = offBeam(s, side, aim);
   const wantBrg = bearing(aim.x - at.x, aim.z - at.z);
   const brg = mount >= 0 ? s.turrets[mount] : s.heading + (side * Math.PI) / 2 + clamp(off, -G.traverse, G.traverse);
   const range = Math.max(15, Math.hypot(aim.x - at.x, aim.z - at.z));
-  const wanted = solveElevation(range, a.aimHeight - s.spec.gunHeight, a.speed);
+  const wanted = solveElevation(range, high - s.spec.gunHeight, a.speed);
   // A heeled ship depresses her lee guns and lifts her weather guns.
   const tilt = side * s.heel;
   const laid = clamp(wanted, G.minElevation - tilt, G.maxElevation - tilt);
   const rollError = -side * s.roll * G.rollError;
   const elevation = laid + rollError;
   // Scale the intended range by how far roll and the elevation stops throw the shot off.
-  const drop = Math.min(0, a.aimHeight - s.spec.gunHeight);
+  const drop = Math.min(0, high - s.spec.gunHeight);
   const actual = rangeAt(elevation, drop, a.speed);
   const reach = wanted < Math.PI / 4 ? (range * actual) / rangeAt(wanted, drop, a.speed) : actual;
   return {
@@ -136,6 +137,9 @@ export function serveGuns(s: Ship, dt: number, rng: Rng, onFire: (shots: Shot[],
   }
 }
 
+/** Without her directors a battleship's guns are laid by eye. */
+const blindness = (s: Ship) => 1 + 2.5 * (1 - s.director);
+
 function discharge(s: Ship, side: Side, g: Gun, sol: Solution, rng: Rng): Shot[] {
   const a = AMMO[s.ammo];
   const fwd = forward(s.heading);
@@ -157,11 +161,12 @@ function discharge(s: Ship, side: Side, g: Gun, sol: Solution, rng: Rng): Shot[]
   }
   const range = Math.max(40, sol.landing.range);
   const converge = g.mount >= 0 ? 0 : -side * Math.atan((-g.f * G.convergence) / range);
-  const skill = (g.rolling ? G.rollingAccuracy : 1) * a.spread * s.spec.scatter * (1.3 - 0.3 * (s.crew / s.spec.crew));
+  const skill = (g.rolling ? G.rollingAccuracy : 1) * a.spread * s.spec.scatter * blindness(s) * (1.3 - 0.3 * (s.crew / s.spec.crew));
   // Each deck is laid for its own height.
   const near = Math.min(range, 400);
+  const high = s.cmd.aim.y ?? a.aimHeight;
   const lay =
-    solveElevation(near, a.aimHeight - g.y, a.speed) - solveElevation(near, a.aimHeight - s.spec.gunHeight, a.speed);
+    solveElevation(near, high - g.y, a.speed) - solveElevation(near, high - s.spec.gunHeight, a.speed);
   const shots: Shot[] = [];
   for (let i = 0; i < a.pellets; i++) {
     const elev = sol.elevation + (Math.abs(lay) < 0.3 ? lay : 0) + rng.gauss() * G.sigmaElevation * skill;
@@ -194,6 +199,7 @@ export function serveSecondary(s: Ship, foes: Ship[], clear: (at: { x: number; z
   const stb = starboard(s.heading);
   s.spec.secondary.forEach((m, i) => {
     const state = s.secondary[i];
+    if (state.hp <= 0) return;
     state.timer -= dt * (0.3 + 0.7 * (s.crew / s.spec.crew));
     const x = s.x + fwd.x * m.f + stb.x * m.s;
     const z = s.z + fwd.z * m.f + stb.z * m.s;
@@ -216,8 +222,8 @@ export function serveSecondary(s: Ship, foes: Ship[], clear: (at: { x: number; z
     const across = starboard(state.bearing);
     const lay = solveElevation(Math.max(20, best.range), a.aimHeight - m.y, a.speed);
     const shots = Array.from({ length: m.guns }, (_, k): Shot => {
-      const elev = lay + rng.gauss() * G.sigmaElevation * 1.1;
-      const brg = state.bearing + rng.gauss() * G.sigmaBearing * 1.1;
+      const elev = lay + rng.gauss() * G.sigmaElevation * 1.1 * blindness(s);
+      const brg = state.bearing + rng.gauss() * G.sigmaBearing * 1.1 * blindness(s);
       const q = (k - (m.guns - 1) / 2) * 1.3;
       return {
         owner: s.id, ammo: 'he', weight: m.shot, shell: true,
