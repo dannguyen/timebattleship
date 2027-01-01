@@ -36,7 +36,7 @@
         <button id="less" class="touch" aria-label="Take in sail">−</button>
         <div class="stack"><i></i><i></i><i></i></div>
         <button id="more" class="touch" aria-label="Set more sail">+</button>
-        <div class="label"><span id="sail-name"></span><span class="keys"><kbd>W</kbd> more <kbd>S</kbd> less</span></div>
+        <div class="label"><span id="sail-name"></span><span class="keys"><kbd class="helm">W</kbd><kbd class="afoot">↑</kbd> more <kbd class="helm">S</kbd><kbd class="afoot">↓</kbd> less</span></div>
       </section>
 
       <section id="mine" aria-label="Your ship">
@@ -62,6 +62,7 @@
       </div>
       <div id="spot" hidden><span class="desk">Click in here to lay the guns. <kbd>Q</kbd> next ship</span></div>
       <button id="view" aria-label="Change view"><kbd class="desk">V</kbd> <span></span></button>
+      <div id="footing" class="desk"><span class="helm"><b>At the helm</b> <kbd>G</kbd> walk the deck</span><span class="afoot"><b>Walking</b> <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd><br /><kbd>Shift</kbd> run, arrows steer<br /><kbd>G</kbd> back to the helm</span></div>
       <div id="sight" aria-hidden="true"><i></i><span></span></div>
       <div id="pointers"></div>
     </div>
@@ -94,6 +95,8 @@
         <div><dt><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></dt><dd>Choose what to load</dd></div>
         <div><dt><kbd>Q</kbd></dt><dd>Look at the next enemy. The guns stay put</dd></div>
         <div><dt><kbd>V</kbd></dt><dd>Change view: overhead, on deck, alongside the enemy. Down there, the mouse looks round</dd></div>
+        <div><dt><kbd>G</kbd></dt><dd>On deck: leave the helm and walk, or go back to it. <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> walk, <kbd>Shift</kbd> runs</dd></div>
+        <div><dt>Arrows</dt><dd>Helm and sail, at the helm or walking</dd></div>
         <div><dt>Wheel, or <kbd>−</kbd> <kbd>+</kbd></dt><dd>Zoom</dd></div>
         <div><dt><kbd>P</kbd> <kbd>M</kbd> <kbd>T</kbd></dt><dd>Pause, mute, hold to speed up time</dd></div>
       </dl>

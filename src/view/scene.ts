@@ -13,6 +13,7 @@ import { Particles } from './particles';
 import { sheer } from './shapes';
 import { HAZE, makeSky } from './sky';
 import { ShipModel, type Livery } from './shipModel';
+import { BODY, Walk } from './walk';
 import type { Sound } from './audio';
 
 /** By era, then by team. Ochre, varnish and painted upperworks give way to black with gun-deck stripes. */
@@ -81,6 +82,8 @@ export class Scene {
   /** Where a low camera is looking: a compass bearing, and up from level. */
   private look = { yaw: 0, pitch: 0 };
   private fov = WIDE;
+  /** Where you are on deck, when you've left the helm to walk about. */
+  private walk: Walk | null = null;
   /** How far off the close camera stands, in lengths of the ship it is watching. */
   private off = 1;
   private beside = new THREE.Vector3();
@@ -155,6 +158,7 @@ export class Scene {
     this.ocean.reset();
     // Whoever shows the view next sets it up afresh for this fight.
     this.view = 'map';
+    this.walk = null;
     // A fleet action shares the same smoke budget.
     this.puffs = clamp(13 - world.ships.length, world.ships.length > 25 ? 3 : 5, 11);
     for (const ship of world.ships) {
@@ -174,6 +178,7 @@ export class Scene {
   /** Changes camera. A low one starts out looking at the enemy. */
   setView(view: View, me: Ship, foe: Ship) {
     if (view === this.view) return;
+    this.setWalking(false, me);
     this.view = view;
     const at = bearing(foe.x - me.x, foe.z - me.z);
     if (view === 'deck') this.look = { yaw: at, pitch: -0.03 };
@@ -188,6 +193,24 @@ export class Scene {
     cam.up.set(0, 1, 0);
     cam.updateProjectionMatrix();
     this.focus.set(me.x, 0, me.z);
+  }
+
+  get walking() {
+    return !!this.walk;
+  }
+
+  /** Leaves the helm to walk the deck, or goes back to it. */
+  setWalking(on: boolean, me: Ship) {
+    if (on === this.walking) return;
+    this.walk = on ? new Walk(me.spec) : null;
+    if (!on) this.models.get(me.id)?.makeWay(null);
+  }
+
+  /** Walks, relative to where you look. Once she starts her last plunge, all you can do is hold on. */
+  stride(me: Ship, ahead: number, right: number, run: boolean, dt: number) {
+    if (!this.walk || me.status === 'sunk' || (me.death?.progress ?? 0) > PLUNGE) return;
+    this.walk.step(ahead, right, this.look.yaw - me.heading, run, dt);
+    this.models.get(me.id)?.makeWay(this.walk);
   }
 
   /** Turns your head, by pixels of mouse movement. */
@@ -656,7 +679,14 @@ export class Scene {
     if (this.view === 'deck') {
       const root = this.models.get(subject.id)!.root;
       root.updateWorldMatrix(true, false);
-      cam.position.copy(perch(subject, yaw - subject.heading)).applyMatrix4(root.matrixWorld);
+      // Walking stops when her back breaks, as the deck is no longer where it was.
+      if (subject.death?.split != null) this.setWalking(false, subject);
+      const w = this.walk;
+      const from = w ? new THREE.Vector3(w.s, w.eye + (this.calm ? 0 : w.bob * (cam.fov / WIDE)), -w.f) : perch(subject, yaw - subject.heading);
+      cam.position.copy(from).applyMatrix4(root.matrixWorld);
+      // Near enough that the corners of the picture can't cut into what you're standing against.
+      const t = Math.tan((cam.fov * Math.PI) / 360);
+      cam.near = w ? BODY / Math.hypot(1, t, t * cam.aspect) : 0.5;
       // The horizon tilts as she rolls, though your head makes up for some of it.
       if (!this.calm) up.lerp(new THREE.Vector3(0, 1, 0).transformDirection(root.matrixWorld), 0.6);
     } else {

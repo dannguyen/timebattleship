@@ -97,7 +97,15 @@ function nextView() {
   view = VIEWS[(VIEWS.indexOf(view) + 1) % VIEWS.length];
   showView();
   holdMouse();
-  hud.say({ map: 'Overhead.', deck: 'On deck. Look round with the mouse; the wheel is your spyglass.', close: `Alongside the ${target.name}.` }[view]);
+  hud.say({ map: 'Overhead.', deck: 'On deck. Look round with the mouse; the wheel is your spyglass. Press G to walk about.', close: `Alongside the ${target.name}.` }[view]);
+}
+
+/** Leaves the helm to walk the deck, or goes back to it. */
+function toggleWalk() {
+  const { player } = battle;
+  if (view !== 'deck') return hud.say('Go on deck first. Press V.');
+  if (!scene.walking && (player.status === 'sunk' || player.death?.split != null)) return;
+  scene.setWalking(!scene.walking, player);
 }
 
 /** What the crosshair is on from deck level. Ships are judged by bearing, since a low eye can't judge range on the water. */
@@ -260,8 +268,11 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Equal') zoomBy(1 / 1.2);
   if (paused) return;
   const cmd = battle.player.cmd;
-  if (e.code === 'KeyW' || e.code === 'ArrowUp') cmd.sail = Math.min(3, cmd.sail + 1);
-  if (e.code === 'KeyS' || e.code === 'ArrowDown') cmd.sail = Math.max(0, cmd.sail - 1);
+  if (e.code === 'KeyG') toggleWalk();
+  // On foot, the letters are for your legs. The arrows always sail the ship.
+  const helm = !scene.walking;
+  if ((helm && e.code === 'KeyW') || e.code === 'ArrowUp') cmd.sail = Math.min(3, cmd.sail + 1);
+  if ((helm && e.code === 'KeyS') || e.code === 'ArrowDown') cmd.sail = Math.max(0, cmd.sail - 1);
   const pick = /^Digit([1-9])$/.exec(e.code);
   const ammo = pick && battle.player.spec.ammo[+pick[1] - 1];
   if (ammo) setAmmo(ammo);
@@ -460,8 +471,8 @@ function onPress(sel: string, down: () => void, up?: () => void) {
     });
 }
 const holdKey = (sel: string, code: string) => onPress(sel, () => keys.add(code), () => keys.delete(code));
-holdKey('#port', 'KeyA');
-holdKey('#starboard', 'KeyD');
+holdKey('#port', 'ArrowLeft');
+holdKey('#starboard', 'ArrowRight');
 holdKey('#fast', 'KeyT');
 const trim = (by: number) => {
   if (!paused) battle.player.cmd.sail = clamp(battle.player.cmd.sail + by, 0, 3);
@@ -601,7 +612,9 @@ function frame(now: number) {
 
   if (mode === 'battle' && !paused) {
     const held = (...codes: string[]) => (codes.some((c) => keys.has(c)) ? 1 : 0);
-    player.cmd.helm = held('KeyD', 'ArrowRight') - held('KeyA', 'ArrowLeft');
+    const [x, y] = [held('KeyD') - held('KeyA'), held('KeyW') - held('KeyS')];
+    player.cmd.helm = clamp(held('ArrowRight') - held('ArrowLeft') + (scene.walking ? 0 : x), -1, 1);
+    if (scene.walking) scene.stride(player, y, x, !!held('ShiftLeft', 'ShiftRight'), dt);
     updateAim();
   }
   for (owed += simDt; owed >= TUNING.dt; owed -= TUNING.dt) world.step();
@@ -615,6 +628,7 @@ function frame(now: number) {
     hud.track(target, (e) => scene.project(e.x, e.z), player);
   }
   const seen = mode === 'battle' && view === 'deck' ? sighted() : null;
+  document.body.classList.toggle('walking', scene.walking);
   $('#sight span').textContent = seen ? `${seen.foe.name}, ${Math.round(seen.d / 10) * 10} m` : '';
   showSpot();
   showOrders();
