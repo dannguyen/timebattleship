@@ -2,9 +2,9 @@ import { DEG } from './math';
 
 /**
  * Every scale and time-compression knob. Distances are true to ship size, but
- * ships sail about twice as fast, guns load about four times as fast, and shot
- * flies about a third as fast as the real thing, so a fight fits on one screen
- * and you can watch a broadside travel.
+ * ships sail about twice as fast, guns load about four times as fast, and round
+ * shot flies about two-thirds as fast as the real thing, so a fight fits on one
+ * screen and you can just follow a broadside in.
  */
 export const TUNING = {
   dt: 1 / 60,
@@ -145,6 +145,8 @@ export interface AmmoSpec {
   name: string;
   use: string;
   speed: number;
+  /** Pull on the shot. Scaled with the square of its speed, which sets its range. */
+  gravity: number;
   pellets: number;
   spread: number;
   /** Height above the water that gunners lay for. */
@@ -158,14 +160,14 @@ export interface AmmoSpec {
   carry: number;
 }
 
-const old = { charge: 1, carry: 620 };
-const modern = { pellets: 1, spread: 1, aimHeight: 3, carry: 20000 };
+const old = { gravity: TUNING.gunnery.gravity * (300 / 130) ** 2, charge: 1, carry: 620 };
+const modern = { speed: 734, gravity: TUNING.gunnery.gravity * (734 / 432) ** 2, pellets: 1, spread: 1, aimHeight: 3, carry: 20000 };
 
 export const AMMO: Record<AmmoId, AmmoSpec> = {
-  round: { ...old, id: 'round', name: 'Round shot', use: 'Hull, guns, waterline', speed: 130, pellets: 1, spread: 1, aimHeight: 2.6, punch: 1, pierce: 1 },
-  chain: { ...old, id: 'chain', name: 'Chain shot', use: 'Masts and sails', speed: 102, pellets: 1, spread: 1.5, aimHeight: 15, punch: 0.5, pierce: 0.4 },
-  grape: { ...old, id: 'grape', name: 'Grapeshot', use: 'Crew, at close range', speed: 88, pellets: 5, spread: 2.6, aimHeight: 5, punch: 0.12, pierce: 0.05 },
-  he: { ...modern, id: 'he', name: 'HE shell', use: 'Blows wooden ships apart', speed: 432, punch: 1, pierce: 0.5, charge: 1 },
-  ap: { ...modern, id: 'ap', name: 'AP shell', use: 'For armour. Goes straight through wood', speed: 432, punch: 1, pierce: 1, charge: 0.39 },
-  type3: { ...modern, id: 'type3', name: 'Type 3 incendiary', use: 'Bursts in the air, burns sails', speed: 432, punch: 0.5, pierce: 0.05, charge: 0.3 },
+  round: { ...old, id: 'round', name: 'Round shot', use: 'Hull, guns, waterline', speed: 300, pellets: 1, spread: 1, aimHeight: 2.6, punch: 1, pierce: 1 },
+  chain: { ...old, id: 'chain', name: 'Chain shot', use: 'Masts and sails', speed: 235, pellets: 1, spread: 1.5, aimHeight: 15, punch: 0.5, pierce: 0.4 },
+  grape: { ...old, id: 'grape', name: 'Grapeshot', use: 'Crew, at close range', speed: 203, pellets: 5, spread: 2.6, aimHeight: 5, punch: 0.12, pierce: 0.05 },
+  he: { ...modern, id: 'he', name: 'HE shell', use: 'Blows wooden ships apart', punch: 1, pierce: 0.5, charge: 1 },
+  ap: { ...modern, id: 'ap', name: 'AP shell', use: 'For armour. Goes straight through wood', punch: 1, pierce: 1, charge: 0.39 },
+  type3: { ...modern, id: 'type3', name: 'Type 3 incendiary', use: 'Bursts in the air, burns sails', punch: 0.5, pierce: 0.05, charge: 0.3 },
 };

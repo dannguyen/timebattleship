@@ -352,7 +352,7 @@ export function workShip(s: Ship, dt: number) {
 }
 
 export const maxRange = (ammo: AmmoId) =>
-  (AMMO[ammo].speed ** 2 * Math.sin(2 * TUNING.gunnery.maxElevation)) / TUNING.gunnery.gravity;
+  (AMMO[ammo].speed ** 2 * Math.sin(2 * TUNING.gunnery.maxElevation)) / AMMO[ammo].gravity;
 
 /** Guns of the age of steel, that open fire from far outside anyone else's reach. */
 export const longArm = (s: ShipSpec) => maxRange(s.ammo[0]) > 1000;

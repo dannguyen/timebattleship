@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TUNING } from '../src/sim/config';
+import { AMMO, TUNING } from '../src/sim/config';
 import { strikeShip } from '../src/sim/damage';
 import { offBeam, rangeAt, sideOf, solve, solveElevation, type Shot } from '../src/sim/gunnery';
 import { DEG, Rng, bearing, forward, starboard, wrap } from '../src/sim/math';
@@ -96,7 +96,7 @@ describe('sailing', () => {
 
 describe('gunnery', () => {
   it('solves elevations that land where intended', () => {
-    for (const r of [60, 150, 300, 420]) expect(rangeAt(solveElevation(r, -1, 130), -1, 130)).toBeCloseTo(r, 1);
+    for (const r of [60, 150, 300, 420]) expect(rangeAt(solveElevation(r, -1, AMMO.round), -1, AMMO.round)).toBeCloseTo(r, 1);
   });
   it('clamps training to the gun ports', () => {
     const sol = solve(ship(0), 1, { x: 10, z: -200 }, 'round');

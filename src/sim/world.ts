@@ -1,4 +1,4 @@
-import { TUNING } from './config';
+import { AMMO, TUNING } from './config';
 import { friendInTheWay } from './ai';
 import { PLUNGE, awash, beginDeath, shatterHull, wound, type Death } from './death';
 import { dropMast, showerShip, strikeShip, type HitResult } from './damage';
@@ -44,6 +44,8 @@ export class World {
   controllers = new Map<number, Controller>();
   events: WorldEvent[] = [];
   time = 0;
+  /** When a gun last went off. */
+  lastGun: number | null = null;
   wind: Wind;
   readonly rng: Rng;
   private windBase: Wind;
@@ -194,49 +196,56 @@ export class World {
     } else if (ship.death && ship.status === 'sinking') this.die(ship, ship.death, dt);
   }
 
-  private flyShots(dt: number) {
+  private flyShots(tick: number) {
+    if (this.events.some((e) => e.type === 'gun')) this.lastGun = this.time;
     for (const shot of this.shots) {
-      shot.vy -= TUNING.gunnery.gravity * dt;
-      shot.x += shot.vx * dt;
-      shot.y += shot.vy * dt;
-      shot.z += shot.vz * dt;
-      shot.travelled += Math.hypot(shot.vx, shot.vz) * dt;
-      if (shot.burstAt && shot.travelled >= shot.burstAt) {
-        shot.dead = true;
-        this.events.push({ type: 'airburst', x: shot.x, y: Math.max(20, shot.y), z: shot.z });
-        for (const ship of this.ships) {
-          if (ship.id === shot.owner || ship.status === 'sunk') continue;
-          const cool = ship.fire < 0.25;
-          showerShip(ship, shot.x, shot.z, this.rng);
-          if (cool && ship.fire >= 0.25) this.events.push({ type: 'ablaze', ship });
-        }
-        continue;
-      }
-      for (const ship of this.ships) {
-        if (ship.id === shot.owner || awash(ship)) continue;
-        const cool = ship.fire < 0.25;
-        const result = strikeShip(ship, shot, dt, this.rng);
-        if (!result) continue;
-        const weight = shot.weight * (result.exploded ? 2 : 1);
-        if (result.kind !== 'rig' && result.kind !== 'armour') wound(ship, shot.x, shot.z, weight);
-        // Firing into a wreck finishes her sooner.
-        if (ship.death) ship.death.rate *= 1 + Math.min(0.5, (weight / 1500) * (57 / ship.spec.length));
-        if (cool && ship.fire >= 0.25) this.events.push({ type: 'ablaze', ship });
-        if (result.wheelLost) this.events.push({ type: 'wheel', ship });
-        this.events.push({ type: 'hit', ship, by: shot.owner, weight: shot.weight, x: shot.x, y: shot.y, z: shot.z, result });
-        if (result.mastLost !== null) this.events.push({ type: 'mast', ship, index: result.mastLost });
-        if (result.rudderLost) this.events.push({ type: 'rudder', ship });
-        if (result.stops) {
-          shot.dead = true;
-          break;
-        }
-      }
-      if (!shot.dead && shot.y <= 0) {
-        shot.dead = true;
-        this.events.push({ type: 'splash', x: shot.x, z: shot.z, big: shot.ammo !== 'grape', weight: shot.weight });
-      }
+      // Small steps, so that nothing skips through a hull between two ticks.
+      const steps = Math.ceil((AMMO[shot.ammo].speed * tick) / 2.5);
+      for (let i = 0; i < steps && !shot.dead; i++) this.fly(shot, tick / steps);
     }
     this.shots = this.shots.filter((s) => !s.dead);
+  }
+
+  private fly(shot: Shot, dt: number) {
+    shot.vy -= AMMO[shot.ammo].gravity * dt;
+    shot.x += shot.vx * dt;
+    shot.y += shot.vy * dt;
+    shot.z += shot.vz * dt;
+    shot.travelled += Math.hypot(shot.vx, shot.vz) * dt;
+    if (shot.burstAt && shot.travelled >= shot.burstAt) {
+      shot.dead = true;
+      this.events.push({ type: 'airburst', x: shot.x, y: Math.max(20, shot.y), z: shot.z });
+      for (const ship of this.ships) {
+        if (ship.id === shot.owner || ship.status === 'sunk') continue;
+        const cool = ship.fire < 0.25;
+        showerShip(ship, shot.x, shot.z, this.rng);
+        if (cool && ship.fire >= 0.25) this.events.push({ type: 'ablaze', ship });
+      }
+      return;
+    }
+    for (const ship of this.ships) {
+      if (ship.id === shot.owner || awash(ship)) continue;
+      const cool = ship.fire < 0.25;
+      const result = strikeShip(ship, shot, dt, this.rng);
+      if (!result) continue;
+      const weight = shot.weight * (result.exploded ? 2 : 1);
+      if (result.kind !== 'rig' && result.kind !== 'armour') wound(ship, shot.x, shot.z, weight);
+      // Firing into a wreck finishes her sooner.
+      if (ship.death) ship.death.rate *= 1 + Math.min(0.5, (weight / 1500) * (57 / ship.spec.length));
+      if (cool && ship.fire >= 0.25) this.events.push({ type: 'ablaze', ship });
+      if (result.wheelLost) this.events.push({ type: 'wheel', ship });
+      this.events.push({ type: 'hit', ship, by: shot.owner, weight: shot.weight, x: shot.x, y: shot.y, z: shot.z, result });
+      if (result.mastLost !== null) this.events.push({ type: 'mast', ship, index: result.mastLost });
+      if (result.rudderLost) this.events.push({ type: 'rudder', ship });
+      if (result.stops) {
+        shot.dead = true;
+        break;
+      }
+    }
+    if (!shot.dead && shot.y <= 0) {
+      shot.dead = true;
+      this.events.push({ type: 'splash', x: shot.x, z: shot.z, big: shot.ammo !== 'grape', weight: shot.weight });
+    }
   }
 
   /** Hulls are chains of circles; overlapping ones shove the ships apart. */

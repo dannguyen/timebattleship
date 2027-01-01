@@ -25,18 +25,20 @@ export interface Shot {
   through?: number;
 }
 
+type Flight = { speed: number; gravity: number };
+
 /** Elevation needed to pass through (range, dy). Falls back to 45 degrees when out of reach. */
-export function solveElevation(range: number, dy: number, speed: number): number {
-  const k = (G.gravity * range * range) / (2 * speed * speed);
+export function solveElevation(range: number, dy: number, { speed, gravity }: Flight): number {
+  const k = (gravity * range * range) / (2 * speed * speed);
   const disc = range * range - 4 * k * (k + dy);
   if (disc < 0) return Math.PI / 4;
   return Math.atan((range - Math.sqrt(disc)) / (2 * k));
 }
 
 /** Distance travelled before falling to height dy relative to the muzzle. */
-export function rangeAt(elev: number, dy: number, speed: number): number {
+export function rangeAt(elev: number, dy: number, { speed, gravity }: Flight): number {
   const vy = speed * Math.sin(elev);
-  const t = (vy + Math.sqrt(Math.max(0, vy * vy - 2 * G.gravity * dy))) / G.gravity;
+  const t = (vy + Math.sqrt(Math.max(0, vy * vy - 2 * gravity * dy))) / gravity;
   return speed * Math.cos(elev) * t;
 }
 
@@ -80,7 +82,7 @@ export function solve(s: Ship, side: Side, aim: Ship['cmd']['aim'], ammo: AmmoId
   const wantBrg = bearing(aim.x - at.x, aim.z - at.z);
   const brg = mount >= 0 ? s.turrets[mount] : s.heading + (side * Math.PI) / 2 + clamp(off, -G.traverse, G.traverse);
   const range = Math.max(15, Math.hypot(aim.x - at.x, aim.z - at.z));
-  const wanted = solveElevation(range, high - s.spec.gunHeight, a.speed);
+  const wanted = solveElevation(range, high - s.spec.gunHeight, a);
   // A heeled ship depresses her lee guns and lifts her weather guns.
   const tilt = side * s.heel;
   const laid = clamp(wanted, G.minElevation - tilt, G.maxElevation - tilt);
@@ -88,8 +90,8 @@ export function solve(s: Ship, side: Side, aim: Ship['cmd']['aim'], ammo: AmmoId
   const elevation = laid + rollError;
   // Scale the intended range by how far roll and the elevation stops throw the shot off.
   const drop = Math.min(0, high - s.spec.gunHeight);
-  const actual = rangeAt(elevation, drop, a.speed);
-  const reach = wanted < Math.PI / 4 ? (range * actual) / rangeAt(wanted, drop, a.speed) : actual;
+  const actual = rangeAt(elevation, drop, a);
+  const reach = wanted < Math.PI / 4 ? (range * actual) / rangeAt(wanted, drop, a) : actual;
   return {
     bearing: brg,
     elevation,
@@ -166,7 +168,7 @@ function discharge(s: Ship, side: Side, g: Gun, sol: Solution, rng: Rng): Shot[]
   const near = Math.min(range, 400);
   const high = s.cmd.aim.y ?? a.aimHeight;
   const lay =
-    solveElevation(near, high - g.y, a.speed) - solveElevation(near, high - s.spec.gunHeight, a.speed);
+    solveElevation(near, high - g.y, a) - solveElevation(near, high - s.spec.gunHeight, a);
   const shots: Shot[] = [];
   for (let i = 0; i < a.pellets; i++) {
     const elev = sol.elevation + (Math.abs(lay) < 0.3 ? lay : 0) + rng.gauss() * G.sigmaElevation * skill;
@@ -220,7 +222,7 @@ export function serveSecondary(s: Ship, foes: Ship[], clear: (at: { x: number; z
     state.timer = m.reload * rng.range(0.85, 1.2);
     const out = forward(state.bearing);
     const across = starboard(state.bearing);
-    const lay = solveElevation(Math.max(20, best.range), a.aimHeight - m.y, a.speed);
+    const lay = solveElevation(Math.max(20, best.range), a.aimHeight - m.y, a);
     const shots = Array.from({ length: m.guns }, (_, k): Shot => {
       const elev = lay + rng.gauss() * G.sigmaElevation * 1.1 * blindness(s);
       const brg = state.bearing + rng.gauss() * G.sigmaBearing * 1.1 * blindness(s);

@@ -410,6 +410,9 @@ export class ShipModel {
   private flag: THREE.Mesh;
   private flagBase: Float32Array;
   private brace = 0;
+  /** How far a blow has knocked her over, and how fast she is still going. */
+  private knock = 0;
+  private knocking = 0;
   private wheels: { side: Side; wheel: THREE.Mesh; cover: THREE.Mesh }[] = [];
   private gunhouses: { root: THREE.Group; guns: THREE.Mesh[]; out: number }[] = [];
   private small: THREE.Group[] = [];
@@ -759,7 +762,15 @@ export class ShipModel {
     });
   }
 
+  /** Struck on this side by shot of this weight: she shudders and rolls away from it. */
+  jolt(side: number, weight: number) {
+    this.knocking = clamp(this.knocking + side * 0.011 * (weight / 24) * (45 / this.ship.spec.length) ** 2, -0.3, 0.3);
+  }
+
   update(dt: number, wind: Wind, ocean: Ocean) {
+    const h = Math.min(dt, 0.05);
+    this.knocking += (-34 * this.knock - 3.4 * this.knocking) * h;
+    this.knock += this.knocking * h;
     const s = this.ship;
     const spec = s.spec;
     this.t += dt;
@@ -785,7 +796,7 @@ export class ShipModel {
     const tall = Math.max(spec.form === 'steel' ? 44 : 6, ...spec.masts.filter((_, i) => s.masts[i].standing).map((m) => m.height));
     const depth = settle * spec.deckHeight * 0.62 + (whole ? plunge * ((spec.length / 2) * Math.abs(Math.sin(trim)) + tall * Math.abs(Math.cos(trim) * Math.cos(list)) + 5) : 0);
     this.root.position.set(s.x, (bow + stern) / 2 - s.flood * 1.7 - depth, s.z);
-    this.root.rotation.set(Math.atan2(bow - stern, q * 2) * 0.9 * (1 - plunge) + trim, -s.heading, -((s.heel + s.roll) * (1 - settle * 0.7) + list));
+    this.root.rotation.set(Math.atan2(bow - stern, q * 2) * 0.9 * (1 - plunge) + trim, -s.heading, -((s.heel + s.roll) * (1 - settle * 0.7) + list) + this.knock);
     for (const h of this.halves) this.poseHalf(h, p);
 
     // Yards swing to split the angle between wind and keel, as far as the shrouds allow.

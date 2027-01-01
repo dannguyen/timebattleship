@@ -1,7 +1,7 @@
 import { createCaptain, type AiOptions } from './ai';
 import { TUNING } from './config';
 import { bearing, forward, starboard, wrap } from './math';
-import { createShip, longArm, type Ship } from './ship';
+import { createShip, longArm, maxRange, type Ship } from './ship';
 import { SPECS, type SpecId } from './specs';
 import { World, type Controller } from './world';
 
@@ -225,10 +225,13 @@ export function createBattle(ownId: SpecId, foes: SpecId | SpecId[], seed: numbe
 const isModern = (ids: SpecId[]) => ids.some((id) => longArm(SPECS[id]));
 
 /** Won once every enemy is beaten; parted if those still fighting have all got clear. */
-export function outcome({ player, enemies }: Battle): Outcome | null {
+export function outcome({ world, player, enemies }: Battle): Outcome | null {
   if (player.status !== 'fighting') return 'lost';
   const left = enemies.filter((e) => e.status === 'fighting');
   if (!left.length) return 'won';
-  const sight = [player, ...enemies].some((s) => longArm(s.spec)) ? TUNING.modernContactRange : TUNING.contactRange;
+  const modern = [player, ...enemies].some((s) => longArm(s.spec));
+  // A chase nobody is winning: three minutes out of range without a shot.
+  const quiet = !modern && world.lastGun !== null && world.time - world.lastGun > 180;
+  const sight = modern ? TUNING.modernContactRange : quiet ? maxRange('round') : TUNING.contactRange;
   return left.every((e) => Math.hypot(player.x - e.x, player.z - e.z) > sight) ? 'parted' : null;
 }

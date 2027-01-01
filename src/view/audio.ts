@@ -98,7 +98,9 @@ export class Sound {
   hit(distance: number) {
     if (!this.allowed()) return;
     const near = 1 / (1 + distance / 150);
-    this.burst('bandpass', 1500 + Math.random() * 900, 220, 0.22, 0.6 * near);
+    // A crack of splitting oak over a dull, heavy thud.
+    this.burst('bandpass', 2200 + Math.random() * 1200, 260, 0.2, 0.85 * near);
+    this.burst('lowpass', 420, 45, 0.35, 1.1 * near);
   }
 
   /** Shot on iron plate: a struck-bell ring with a sharp edge. */

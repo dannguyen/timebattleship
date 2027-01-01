@@ -75,6 +75,7 @@ export class Scene {
   private debris = new Debris(matchMedia('(pointer: coarse)').matches ? 700 : 6000);
   private boats = new Lifeboats();
   private shots: THREE.InstancedMesh;
+  private trails: THREE.InstancedMesh;
   private aim = new AimOverlay();
   private focus = new THREE.Vector3();
   view: View = 'map';
@@ -121,10 +122,16 @@ export class Scene {
     this.scene.add(this.sun, this.sun.target, this.sky);
     this.scene.fog = this.fog;
 
-    const ball = new THREE.SphereGeometry(0.55, 8, 6).scale(1, 1, 2.6);
-    this.shots = new THREE.InstancedMesh(ball, new THREE.MeshBasicMaterial({ color: 0x0b0b0d }), MAX_SHOTS);
+    const ball = new THREE.SphereGeometry(0.42, 8, 6).scale(1, 1, 1.5);
+    this.shots = new THREE.InstancedMesh(ball, new THREE.MeshBasicMaterial(), MAX_SHOTS);
     this.shots.frustumCulled = false;
-    this.scene.add(this.ocean.mesh, this.ocean.near, this.shots, this.debris.mesh, this.boats.group, this.foam.mesh, this.spray.mesh, this.smoke.mesh, this.flash.mesh, this.aim.group);
+    // A streak one unit long behind the shot, fading to nothing at the tail.
+    const tail = new THREE.CylinderGeometry(0.42, 0.06, 1, 6, 1, true).rotateX(Math.PI / 2).translate(0, 0, -0.5);
+    const at = tail.attributes.position;
+    tail.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: at.count }, (_, i) => [1, 1, 1, at.getZ(i) > -0.5 ? 0.85 : 0]).flat(), 4));
+    this.trails = new THREE.InstancedMesh(tail, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false, toneMapped: false }), MAX_SHOTS);
+    this.trails.frustumCulled = false;
+    this.scene.add(this.ocean.mesh, this.ocean.near, this.shots, this.trails, this.debris.mesh, this.boats.group, this.foam.mesh, this.spray.mesh, this.smoke.mesh, this.flash.mesh, this.aim.group);
     this.lead = new THREE.Mesh(
       new THREE.RingGeometry(0.72, 1, 4, 1).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: 0xe3a53c, transparent: true, opacity: 0.95, depthTest: false, side: THREE.DoubleSide }),
@@ -281,11 +288,23 @@ export class Scene {
         this.smash(e);
         if (!['rig', 'deck', 'armour'].includes(e.result.kind) && e.weight > 3 && this.wounds.length < 240)
           this.wounds.push({ ship: e.ship, x: e.x, y: e.y, z: e.z, size: clamp(Math.cbrt(e.weight / 24) * (e.result.exploded ? 1.3 : 0.62), 0.35, 2.6) });
-        this.jar(e.x, e.z, 0.3);
+        this.jar(e.x, e.z, 0.45);
+        if (e.result.kind !== 'rig' && e.result.kind !== 'deck') {
+          const o = starboard(e.ship.heading);
+          const side = Math.sign((e.x - e.ship.x) * o.x + (e.z - e.ship.z) * o.z) || 1;
+          this.models.get(e.ship.id)?.jolt(side, e.weight * (e.result.exploded ? 2 : 1));
+          if (e.weight > 3) {
+            // Close to, a whole broadside's worth at full size would be a wall of white.
+            const k = bulk(e.weight) * (this.view === 'map' ? 1 : 0.4);
+            this.flash.add({ x: e.x, y: e.y, z: e.z, life: 0.08, size: 2.2 * k, grow: 16 * k, alpha: this.view === 'map' ? 0.95 : 0.5, color: [1, 0.86, 0.6] });
+          }
+          // You feel your own shot go home.
+          if (e.by === playerId) this.shake = Math.max(this.shake, Math.min(0.6, this.shake + 0.05));
+        }
         if (e.result.exploded) this.blast(e.x, e.y + 1, e.z, bulk(e.weight));
         if (e.result.exploded && e.weight > 500) this.sound.explosion(this.earshot(e.x, e.z));
         if (e.result.kind !== 'rig' && e.result.kind !== 'deck') e.result.kind === 'armour' ? this.sound.clang(this.earshot(e.x, e.z)) : this.sound.hit(this.earshot(e.x, e.z));
-        if (e.ship.id === playerId && e.result.kind !== 'deck') this.shake = Math.min(1, this.shake + 0.12);
+        if (e.ship.id === playerId && e.result.kind !== 'deck') this.shake = Math.min(1, this.shake + 0.18);
       } else if (e.type === 'airburst') {
         this.shower(e.x, e.y, e.z);
         this.sound.hit(this.earshot(e.x, e.z));
@@ -363,10 +382,11 @@ export class Scene {
     const dx = Math.sin(brg);
     const dz = -Math.cos(brg);
     const r = Math.random;
-    this.flash.add({ x: x + dx * 2, y, z: z + dz * 2, life: 0.13 * Math.sqrt(k), size: 3.4 * k, grow: 2 * k, alpha: 1, color: [1, 0.72, 0.3] });
-    this.flash.add({ x: x + dx * 5 * k, y, z: z + dz * 5 * k, life: 0.09 * Math.sqrt(k), size: 2.2 * k, grow: 2 * k, alpha: 0.9, color: [1, 0.55, 0.16] });
+    const glare = this.view === 'map' ? 1 : 0.45;
+    this.flash.add({ x: x + dx * 2, y, z: z + dz * 2, life: 0.13 * Math.sqrt(k), size: 4.6 * k * glare, grow: 8 * k * glare, alpha: glare, color: [1, 0.76, 0.36] });
+    this.flash.add({ x: x + dx * 5 * k, y, z: z + dz * 5 * k, life: 0.09 * Math.sqrt(k), size: 3.2 * k * glare, grow: 8 * k * glare, alpha: glare, color: [1, 0.58, 0.18] });
     for (let i = 0; i < this.puffs * (k > 1 ? 2 : 1); i++) {
-      const push = (8 + r() * 42) * k;
+      const push = (12 + r() * 62) * k;
       const g = 0.8 + r() * 0.16;
       this.smoke.add({
         x: x + dx * (1 + r() * 3),
@@ -421,10 +441,10 @@ export class Scene {
         y,
         z: z + (r() - 0.5) * 1.5 * wide,
         vx: (r() - 0.5) * 4 * wide,
-        vy: (9 + r() * 13) * (k > 1 ? 1 + (k - 1) * 0.32 : 0.5 + k * 0.5),
+        vy: (14 + r() * 20) * (k > 1 ? 1 + (k - 1) * 0.32 : 0.5 + k * 0.5),
         vz: (r() - 0.5) * 4 * wide,
-        gravity: 14,
-        life: (1.1 + r() * 0.7) * (k > 1 ? 1.7 : 1),
+        gravity: 27,
+        life: (1 + r() * 0.6) * (k > 1 ? 1.7 : 1),
         size: (0.7 + r() * 0.5) * wide,
         grow: 1.9 * k,
         alpha: 0.62,
@@ -452,8 +472,8 @@ export class Scene {
       out.dx = o.x * side;
       out.dz = o.z * side;
     }
-    const n = result.kind === 'glance' ? 4 : result.kind === 'rake' ? 20 : 12;
-    this.debris.shatter({ ...out, count: Math.ceil(n * share * heft), long: (result.kind === 'glance' ? 2.2 : 4.4) * Math.sqrt(heft), speed: 13 * Math.sqrt(heft) });
+    const n = result.kind === 'glance' ? 5 : result.kind === 'rake' ? 28 : 17;
+    this.debris.shatter({ ...out, count: Math.ceil(n * share * heft), long: (result.kind === 'glance' ? 2.2 : 4.4) * Math.sqrt(heft), speed: 21 * Math.sqrt(heft) });
     // A burst throws the deck up too, every way at once.
     if (result.exploded)
       for (const k of [1, -1]) this.debris.shatter({ ...out, y: ship.spec.deckHeight, dx: out.dx * k, dz: out.dz * k, count: Math.ceil(16 * share * heft), long: 5.5 * Math.sqrt(heft), speed: 16 * Math.sqrt(heft) });
@@ -771,12 +791,23 @@ export class Scene {
       const s = world.shots[i];
       o.position.set(s.x, s.y, s.z);
       o.lookAt(s.x + s.vx, s.y + s.vy, s.z + s.vz);
-      o.scale.setScalar(AMMO[s.ammo].pellets > 1 ? 0.45 : bulk(s.weight));
+      // Drawn oversized to be seen from above; nearer true size close to.
+      o.scale.setScalar((AMMO[s.ammo].pellets > 1 ? 0.45 : bulk(s.weight)) * (low ? 0.5 : 1));
       o.updateMatrix();
       this.shots.setMatrixAt(i, o.matrix);
+      const hot = s.shell;
+      this.shots.setColorAt(i, hot ? HOT : BLACK);
+      // About a twentieth of a second of flight, like a camera's blur.
+      o.scale.z = Math.min(s.travelled, AMMO[s.ammo].speed * (hot ? 0.06 : 0.05));
+      o.updateMatrix();
+      this.trails.setMatrixAt(i, o.matrix);
+      this.trails.setColorAt(i, hot ? HOT : PALE);
     }
-    this.shots.count = n;
-    this.shots.instanceMatrix.needsUpdate = true;
+    for (const m of [this.shots, this.trails]) {
+      m.count = n;
+      m.instanceMatrix.needsUpdate = true;
+      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    }
     this.renderer.render(this.scene, this.camera);
     if (this.spot) this.renderSpot(this.spot);
   }
@@ -829,6 +860,10 @@ function perch({ spec }: Ship, rel: number) {
 }
 
 /** How much bigger than a shell gun's its flash, splash and burst should look. */
+const BLACK = new THREE.Color(0x0b0b0d);
+const PALE = new THREE.Color(0xf3ead2);
+const HOT = new THREE.Color(0xffa23c);
+
 const bulk = (weight: number) => clamp(Math.cbrt(weight / 103) * 1.15, 1, 3.6);
 
 /** Four ticks round an open middle. */
@@ -915,7 +950,7 @@ class AimOverlay {
       o.scale.setScalar(maxRange(ammo));
     }
     const range = Math.max(30, sol.landing.range);
-    const long = ((2 * AMMO[ammo].speed ** 2) / G.gravity) * G.sigmaElevation * AMMO[ammo].spread * ship.spec.scatter;
+    const long = ((2 * AMMO[ammo].speed ** 2) / AMMO[ammo].gravity) * G.sigmaElevation * AMMO[ammo].spread * ship.spec.scatter;
     const wide = (turret ? 6 : ship.spec.length * 0.36) * (1 - G.convergence) + range * G.sigmaBearing * AMMO[ammo].spread * ship.spec.scatter;
     for (const o of [this.fall, this.ring]) {
       o.position.set(sol.landing.x, 1, sol.landing.z);
