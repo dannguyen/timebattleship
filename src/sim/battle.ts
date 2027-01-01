@@ -1,6 +1,6 @@
 import { createCaptain, type AiOptions } from './ai';
 import { TUNING } from './config';
-import { bearing, wrap } from './math';
+import { bearing, forward, starboard, wrap } from './math';
 import { createShip, type Ship } from './ship';
 import { SPECS, type SpecId } from './specs';
 import { World, type Controller } from './world';
@@ -107,19 +107,24 @@ export const entry = (id: SpecId) => FLEET.find((e) => e.id === id)!;
 
 export type Outcome = 'won' | 'lost' | 'parted';
 
+export const MAX_ENEMIES = 12;
+
+/** Invented names for the rest of a squadron, once the first of each type has hers. */
+const MORE_NAMES = ['Aurora', 'Santa Lucía', 'Tempête', 'Fulgor', 'Intrépida', 'Corsaire', 'Bellona', 'Audaz', 'Tritone', 'Minerve', 'Argonauta', 'Vengadora'];
+
 export interface Battle {
   world: World;
   player: Ship;
-  enemy: Ship;
+  enemies: Ship[];
 }
 
-export function createBattle(ownId: SpecId, opponentId: SpecId, seed: number, playerAi?: Controller): Battle {
+/** One ship under your command against any number, who arrive in columns with the first named leading. */
+export function createBattle(ownId: SpecId, foes: SpecId | SpecId[], seed: number, playerAi?: Controller): Battle {
   const world = new World(seed);
   const rng = world.rng;
   const own = entry(ownId);
-  const opp = entry(opponentId);
 
-  // Both ships start reaching across the wind, on converging courses.
+  // Both sides start reaching across the wind, on converging courses.
   const across = wrap(world.wind.from + (rng.chance(0.5) ? 1 : -1) * 1.7);
   const player = createShip(1, 0, own.names[0], SPECS[own.id], { x: 0, z: 0, heading: across }, rng);
   const where = wrap(world.wind.from + rng.range(-1, 1) + (rng.chance(0.5) ? Math.PI : 0));
@@ -130,18 +135,34 @@ export function createBattle(ownId: SpecId, opponentId: SpecId, seed: number, pl
   const a = wrap(world.wind.from + 1.7);
   const b = wrap(world.wind.from - 1.7);
   const heading = Math.cos(a - toPlayer) > Math.cos(b - toPlayer) ? a : b;
-  const enemy = createShip(2, 1, opp.names[1], SPECS[opp.id], { x: ex, z: ez, heading }, rng);
   player.stubbornness = 1.05;
-  enemy.stubbornness = opp.stubbornness;
-
   world.add(player, playerAi);
-  world.add(enemy, createCaptain({ ...opp.ai, seed: seed + 77 }));
-  return { world, player, enemy };
+
+  const ahead = forward(heading);
+  // Further columns form on the side away from you.
+  const abeam = starboard(heading);
+  const away = abeam.x * ex + abeam.z * ez > 0 ? 1 : -1;
+  const used = new Set<string>();
+  const spare = [...MORE_NAMES];
+  const enemies = (Array.isArray(foes) ? foes : [foes]).slice(0, MAX_ENEMIES).map((id, i) => {
+    const e = entry(id);
+    const name = used.has(e.names[1]) ? spare.shift()! : e.names[1];
+    used.add(name);
+    const astern = (i % 4) * 105;
+    const out = Math.floor(i / 4) * 110 * away;
+    const at = { x: ex - ahead.x * astern + abeam.x * out, z: ez - ahead.z * astern + abeam.z * out, heading };
+    const ship = createShip(2 + i, 1, name, SPECS[id], at, rng);
+    ship.stubbornness = e.stubbornness;
+    world.add(ship, createCaptain({ ...e.ai, seed: seed + 77 + i * 13 }));
+    return ship;
+  });
+  return { world, player, enemies };
 }
 
-export function outcome({ player, enemy }: Battle): Outcome | null {
+/** Won once every enemy is beaten; parted if those still fighting have all got clear. */
+export function outcome({ player, enemies }: Battle): Outcome | null {
   if (player.status !== 'fighting') return 'lost';
-  if (enemy.status !== 'fighting') return 'won';
-  if (Math.hypot(player.x - enemy.x, player.z - enemy.z) > TUNING.contactRange) return 'parted';
-  return null;
+  const left = enemies.filter((e) => e.status === 'fighting');
+  if (!left.length) return 'won';
+  return left.every((e) => Math.hypot(player.x - e.x, player.z - e.z) > TUNING.contactRange) ? 'parted' : null;
 }

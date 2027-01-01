@@ -101,6 +101,8 @@ class DeckPlan {
 export class Hud {
   private mine!: DeckPlan;
   private theirs!: DeckPlan;
+  private enemies: Ship[] = [];
+  private shown: Ship | null = null;
   private rose: { ship: Element; wedge: Element; wind: Element };
   private lines: { el: HTMLElement; until: number }[] = [];
 
@@ -123,9 +125,8 @@ export class Hud {
     }
   }
 
-  load(player: Ship, enemy: Ship) {
+  load(player: Ship, enemies: Ship[]) {
     this.mine = new DeckPlan($('#my-plan'), player);
-    this.theirs = new DeckPlan($('#foe-plan'), enemy);
     const a = noGo(player.spec);
     this.rose.wedge.setAttribute('d', `M0 0L${-Math.sin(a) * 45} ${-Math.cos(a) * 45}A45 45 0 0 1 ${Math.sin(a) * 45} ${-Math.cos(a) * 45}Z`);
     const shell = firesShell(player.spec);
@@ -133,8 +134,12 @@ export class Hud {
     $('#ammo button[data-ammo=round] b').innerHTML = shell ? (all ? 'Shell' : 'Shell<small> and shot</small>') : 'Round<small> shot</small>';
     $('#ammo button[data-ammo=round] span').textContent = shell ? 'Bursts inside, starts fires' : AMMO.round.use;
     $('#my-name').textContent = player.name;
-    $('#foe-name').textContent = enemy.name;
-    $('#foe-rate').textContent = enemy.spec.rate;
+    this.enemies = enemies;
+    this.shown = null;
+    const many = enemies.length > 1;
+    $('#foe-fleet').hidden = !many;
+    $('#foe-fleet').replaceChildren(...enemies.map(() => document.createElement('i')));
+    $('#pointers').replaceChildren(...enemies.map(() => document.createElement('b')));
     $('#log').replaceChildren();
     this.lines = [];
   }
@@ -148,7 +153,22 @@ export class Hud {
     while (this.lines.length > 4) this.lines.shift()!.el.remove();
   }
 
+  /** Puts one enemy's plan and name in the corner panel. */
+  private show(enemy: Ship) {
+    if (this.shown === enemy) return;
+    this.shown = enemy;
+    this.theirs = new DeckPlan($('#foe-plan'), enemy);
+    $('#foe-name').textContent = enemy.name;
+    $('#foe-rate').textContent = enemy.spec.rate;
+  }
+
   update(player: Ship, enemy: Ship, wind: Wind) {
+    this.show(enemy);
+    this.enemies.forEach((e, i) => {
+      const pip = $('#foe-fleet').children[i] as HTMLElement;
+      const state = e.status !== 'fighting' ? 'beaten' : e === enemy ? 'target' : 'fighting';
+      if (pip && pip.dataset.s !== state) pip.dataset.s = state;
+    });
     const now = performance.now();
     while (this.lines.length && this.lines[0].until < now) this.lines.shift()!.el.remove();
     this.mine.update();
@@ -184,20 +204,29 @@ export class Hud {
     $('#foe-range').textContent = `${Math.round(Math.hypot(enemy.x - player.x, enemy.z - player.z))} m`;
   }
 
-  /** Keeps a pointer at the screen edge when the enemy is out of view. */
-  track(p: { x: number; y: number }, show: boolean) {
-    const e = $('#pointer');
+  /** A pointer at the screen edge for every enemy out of view, and one over the ship you're aiming at. */
+  track(target: Ship, project: (s: Ship) => { x: number; y: number }) {
     // Stay clear of the corner panels.
     const padX = Math.min(300, innerWidth * 0.25);
     const padY = Math.min(190, innerHeight * 0.25);
-    const inside = p.x > 0 && p.x < innerWidth && p.y > 0 && p.y < innerHeight;
-    e.hidden = inside || !show;
-    if (inside || !show) return;
     const cx = innerWidth / 2;
     const cy = innerHeight / 2;
-    const dx = p.x - cx;
-    const dy = p.y - cy;
-    const k = Math.min((cx - padX) / Math.abs(dx || 1), (cy - padY) / Math.abs(dy || 1));
-    e.style.transform = `translate(${cx + dx * k}px, ${cy + dy * k}px) rotate(${Math.atan2(dy, dx)}rad)`;
+    this.enemies.forEach((s, i) => {
+      const e = $('#pointers').children[i] as HTMLElement;
+      const p = project(s);
+      const inside = p.x > 0 && p.x < innerWidth && p.y > 0 && p.y < innerHeight;
+      const marked = s === target && this.enemies.length > 1;
+      e.hidden = s.status !== 'fighting' || (inside && !marked);
+      if (e.hidden) return;
+      e.dataset.s = s === target ? 'target' : 'other';
+      if (inside) {
+        e.style.transform = `translate(${p.x}px, ${p.y - 62}px) rotate(90deg)`;
+        return;
+      }
+      const dx = p.x - cx;
+      const dy = p.y - cy;
+      const k = Math.min((cx - padX) / Math.abs(dx || 1), (cy - padY) / Math.abs(dy || 1));
+      e.style.transform = `translate(${cx + dx * k}px, ${cy + dy * k}px) rotate(${Math.atan2(dy, dx)}rad) scale(${s === target ? 1 : 0.72})`;
+    });
   }
 }

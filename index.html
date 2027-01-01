@@ -26,6 +26,7 @@
         <span id="foe-rate"></span>
         <div id="foe-plan"></div>
         <div class="bar"><i id="foe-resolve"></i></div>
+        <div id="foe-fleet" aria-hidden="true" hidden></div>
         <span id="foe-crew"></span>
       </section>
 
@@ -57,12 +58,12 @@
         <button id="pause" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z" /></svg></button>
         <button id="fast">3×</button>
       </div>
-      <div id="pointer" hidden></div>
+      <div id="pointers"></div>
     </div>
 
     <main id="menu">
       <h1>Weather Gauge</h1>
-      <p class="lede">Choose your ship, then who you meet.</p>
+      <p class="lede">Choose your ship, then add up to twelve enemies.</p>
       <div id="picker">
         <section id="own"><h2>You command</h2><div class="ships"></div><p class="about"></p></section>
         <section id="foes"><h2>You meet</h2><div class="ships"></div><p class="about"></p></section>
@@ -71,7 +72,8 @@
       <dl class="touch">
         <div><dt>Arrows</dt><dd>Hold to turn</dd></div>
         <div><dt>− and +</dt><dd>Less or more sail, or engine power</dd></div>
-        <div><dt>Drag on the sea</dt><dd>Lay the guns. Near the enemy, they follow her</dd></div>
+        <div><dt>Drag on the sea</dt><dd>Lay the guns. Near an enemy, they follow her</dd></div>
+        <div><dt>Enemy panel</dt><dd>Tap to aim at the next enemy</dd></div>
         <div><dt>Fire, Rolling</dt><dd>Whole broadside, or slower and truer</dd></div>
         <div><dt>Pinch</dt><dd>Zoom</dd></div>
         <div><dt>3×</dt><dd>Hold to speed up time</dd></div>
@@ -79,7 +81,7 @@
       <dl class="desk">
         <div><dt><kbd>A</kbd> <kbd>D</kbd></dt><dd>Helm to port, starboard</dd></div>
         <div><dt><kbd>W</kbd> <kbd>S</kbd></dt><dd>More or less sail, or engine power</dd></div>
-        <div><dt>Mouse</dt><dd>Lay the guns: side and range</dd></div>
+        <div><dt>Mouse</dt><dd>Lay the guns: side, range and target</dd></div>
         <div><dt>Click or <kbd>Space</kbd></dt><dd>Fire the whole broadside</dd></div>
         <div><dt>Right-click or <kbd>F</kbd></dt><dd>Rolling fire, slower but truer</dd></div>
         <div><dt><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></dt><dd>Round, chain, grape</dd></div>

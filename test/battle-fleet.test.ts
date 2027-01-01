@@ -1,0 +1,24 @@
+import { describe, expect, it } from 'vitest';
+import { MAX_ENEMIES, createBattle, outcome } from '../src/sim/battle';
+import { brawl } from './play';
+
+describe('a squadron', () => {
+  it('forms up clear of itself and of you, every ship with her own name', () => {
+    for (let seed = 1; seed <= 20; seed++) {
+      const { world, player, enemies } = createBattle('monitor', Array(20).fill('threedecker'), seed);
+      expect(enemies).toHaveLength(MAX_ENEMIES);
+      expect(new Set(enemies.map((e) => e.name)).size).toBe(MAX_ENEMIES);
+      for (const a of world.ships)
+        for (const b of world.ships) if (a !== b) expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeGreaterThan(a === player || b === player ? 300 : 80);
+    }
+  });
+  it('is beaten only when the last ship is', () => {
+    const b = createBattle('monitor', ['sloop', 'sloop'], 1);
+    b.enemies[0].status = 'struck';
+    expect(outcome(b)).toBeNull();
+    b.enemies[1].status = 'sunk';
+    expect(outcome(b)).toBe('won');
+  });
+  brawl('monitor', ['threedecker', 'seventyfour', 'seventyfour']);
+  brawl('frigate', ['sloop', 'sloop']);
+});

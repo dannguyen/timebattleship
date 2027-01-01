@@ -13,7 +13,7 @@ function play(own: SpecId, opponent: SpecId, seed: number) {
   while (!result && b.world.time < LIMIT) {
     b.world.step();
     n.ticks++;
-    n.range += Math.hypot(b.player.x - b.enemy.x, b.player.z - b.enemy.z);
+    n.range += Math.hypot(b.player.x - b.enemies[0].x, b.player.z - b.enemies[0].z);
     for (const s of b.world.ships) if (inIrons(s, b.world.wind)) n.irons++;
     for (const e of b.world.events) {
       if (e.type === 'gun') n.fired++;
@@ -32,8 +32,8 @@ function play(own: SpecId, opponent: SpecId, seed: number) {
     ...n,
     range: Math.round(n.range / n.ticks),
     irons: +(n.irons / n.ticks / 2).toFixed(2),
-    crew: `${b.player.crew}/${b.enemy.crew}`,
-    hull: `${b.player.hull.toFixed(2)}/${b.enemy.hull.toFixed(2)}`,
+    crew: `${b.player.crew}/${b.enemies[0].crew}`,
+    hull: `${b.player.hull.toFixed(2)}/${b.enemies[0].hull.toFixed(2)}`,
   };
 }
 
@@ -48,5 +48,31 @@ export function match(own: SpecId, opponent: SpecId) {
       expect(g.fired).toBeGreaterThan(5);
       expect(g.irons).toBeLessThan(0.25);
     }
+  }, 120_000);
+}
+
+/** One ship against a squadron. Checks it ends, and that the squadron mostly misses itself. */
+export function brawl(own: SpecId, foes: SpecId[], seeds = [1, 2, 3, 4], limit = LIMIT) {
+  it(`${own} against ${foes.length} ships comes to a conclusion`, () => {
+    const rows = seeds.map((seed) => {
+      const b = createBattle(own, foes, seed, createCaptain({ ...entry(own).ai, seed }));
+      const n = { hits: 0, own: 0, bumps: 0 };
+      let result = outcome(b);
+      while (!result && b.world.time < limit) {
+        b.world.step();
+        for (const e of b.world.events) {
+          if (e.type === 'hit' && e.by !== 1) e.ship === b.player ? n.hits++ : n.own++;
+          if (e.type === 'collide' && e.a !== b.player) n.bumps++;
+        }
+        b.world.events = [];
+        result = outcome(b);
+      }
+      const beaten = b.enemies.filter((e) => e.status !== 'fighting').length;
+      return { foes: foes.length, seed, result: result ?? 'stalemate', time: Math.round(b.world.time), beaten, ...n, crew: `${b.player.crew}/${b.player.spec.crew}`, hull: b.player.hull.toFixed(2) };
+    });
+    if (import.meta.env.VERBOSE) console.table(rows);
+    expect(rows.filter((r) => r.result === 'stalemate').length).toBeLessThanOrEqual(seeds.length / 4);
+    const total = (k: 'hits' | 'own') => rows.reduce((n, r) => n + r[k], 0);
+    expect(total('own')).toBeLessThan(0.15 * (total('hits') + total('own')) + 20);
   }, 120_000);
 }

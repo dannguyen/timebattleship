@@ -1,16 +1,16 @@
 import { createCaptain } from './sim/ai';
-import { FLEET, createBattle, entry, outcome, type Battle, type Outcome } from './sim/battle';
+import { FLEET, MAX_ENEMIES, createBattle, entry, outcome, type Battle, type Outcome } from './sim/battle';
 import { TUNING, type AmmoId } from './sim/config';
 import { masked, sideOf, solve } from './sim/gunnery';
 import { bearing, clamp } from './sim/math';
 import { loadedFrac, portsShut, pressure, type Ship } from './sim/ship';
-import { ERAS, SPECS, broadsideWeight, type SpecId } from './sim/specs';
+import { ERAS, SPECS, broadsideWeight, gunCount, type SpecId } from './sim/specs';
 import type { WorldEvent } from './sim/world';
 import { Sound } from './view/audio';
 import { Hud } from './view/hud';
 import { Scene } from './view/scene';
 
-const $ = (sel: string) => document.querySelector<HTMLElement>(sel)!;
+const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
 const sound = new Sound();
 const scene = new Scene(document.querySelector('canvas')!, sound);
 const hud = new Hud((a) => setAmmo(a));
@@ -26,7 +26,11 @@ type Mode = 'menu' | 'battle' | 'over';
 let mode: Mode = 'menu';
 let battle: Battle;
 let own: SpecId = 'monitor';
-let foe: SpecId = 'threedecker';
+/** Who you meet, in the order they were added. */
+let foes: SpecId[] = ['seventyfour', 'frigate32', 'frigate32'];
+let lastFoe: SpecId = 'seventyfour';
+/** The enemy you're dealing with: the panel, the camera and touch aiming all go by her. */
+let target: Ship;
 let paused = false;
 let ended = 0;
 const keys = new Set<string>();
@@ -53,7 +57,8 @@ function setPaused(p: boolean) {
 
 function showMenu() {
   const seed = newSeed();
-  battle = createBattle(own, foe, seed, createCaptain({ seed }));
+  battle = createBattle(own, foes, seed, createCaptain({ seed }));
+  target = battle.enemies[0];
   // Skip the approach so there is something to look at.
   for (let i = 0; i < 60 * 25; i++) battle.world.step();
   battle.world.events = [];
@@ -62,16 +67,18 @@ function showMenu() {
 }
 
 function startBattle() {
-  battle = createBattle(own, foe, newSeed());
+  battle = createBattle(own, foes, newSeed());
+  target = battle.enemies[0];
   shutWarned = false;
   bounced = { me: 0, foe: 0, told: false };
   ended = 0;
   follow = touch ? { x: 0, z: 0 } : null;
   scene.load(battle.world, battle.player);
-  hud.load(battle.player, battle.enemy);
+  hud.load(battle.player, battle.enemies);
   setMode('battle');
   sound.start();
-  hud.say(`Sail in sight: the ${battle.enemy.name}, ${battle.enemy.spec.rate}.`);
+  const n = battle.enemies.length;
+  hud.say(n > 1 ? `${n} sail in sight, the ${target.name} leading.` : `Sail in sight: the ${target.name}, ${target.spec.rate}.`);
 }
 
 function setAmmo(a: AmmoId) {
@@ -88,17 +95,26 @@ function fire(rolling: boolean) {
   else player.cmd.fire = { side, rolling };
 }
 
-/** Two columns of the same ships: one to command, one to meet. */
+const plural = (n: number, one: string) => `${n.toLocaleString('en')} ${one}${n === 1 ? '' : 's'}`;
+
+/** Two columns of the same ships: pick one to command, and add as many as you like to meet. */
 function drawPicker() {
-  for (const [list, chosen, team] of [
-    ['#own', own, 0],
-    ['#foes', foe, 1],
-  ] as const) {
-    for (const b of document.querySelectorAll<HTMLElement>(`${list} button`)) b.setAttribute('aria-pressed', String(b.dataset.id === chosen));
-    const s = SPECS[chosen];
-    const e = entry(chosen);
-    $(`${list} .about`).innerHTML = `<b>${e.names[team]}</b> ${broadsideWeight(s)} lb broadside, ${s.crew} men. ${e.blurb}`;
+  for (const b of document.querySelectorAll<HTMLElement>('#own .pick')) b.setAttribute('aria-pressed', String(b.dataset.id === own));
+  for (const row of document.querySelectorAll<HTMLElement>('#foes .row')) {
+    const id = row.dataset.id as SpecId;
+    const n = foes.filter((f) => f === id).length;
+    row.querySelector('.pick')!.setAttribute('aria-pressed', String(n > 0));
+    row.querySelector('small')!.textContent = n ? `× ${n}` : String(SPECS[id].year);
+    row.querySelector<HTMLElement>('.minus')!.hidden = !n;
   }
+  const s = SPECS[own];
+  $('#own .about').innerHTML = `<b>${entry(own).names[0]}</b> ${broadsideWeight(s)} lb broadside, ${s.crew} men. ${entry(own).blurb}`;
+  const sum = (f: (id: SpecId) => number) => foes.reduce((n, id) => n + f(id), 0);
+  const total = `<b>${plural(foes.length, 'ship')}</b> ${plural(sum((id) => gunCount(SPECS[id])), 'gun')}, ${sum((id) => SPECS[id].crew).toLocaleString('en')} men.`;
+  $('#foes .about').innerHTML = foes.length ? `${total} ${entry(lastFoe).blurb}` : 'Tap a ship to add her.';
+  const go = $<HTMLButtonElement>('#fight');
+  go.disabled = !foes.length;
+  go.textContent = foes.length > 1 ? `Take on ${foes.length} ships` : 'Clear for action';
 }
 for (const list of ['#own', '#foes']) {
   const host = $(`${list} .ships`);
@@ -107,15 +123,36 @@ for (const list of ['#own', '#foes']) {
     h.textContent = label;
     host.append(h);
     for (const e of FLEET.filter((x) => SPECS[x.id].era === Number(era))) {
+      const { rate, year } = SPECS[e.id];
+      const row = document.createElement('div');
+      row.className = 'row';
+      row.dataset.id = e.id;
       const b = document.createElement('button');
+      b.className = 'pick';
       b.dataset.id = e.id;
-      b.innerHTML = `${SPECS[e.id].rate}<small>${SPECS[e.id].year}</small>`;
+      b.innerHTML = `${rate}<small>${year}</small>`;
       b.onclick = () => {
         if (list === '#own') own = e.id;
-        else foe = e.id;
+        else if (foes.length < MAX_ENEMIES) {
+          foes.push(e.id);
+          lastFoe = e.id;
+        }
         drawPicker();
       };
-      host.append(b);
+      row.append(b);
+      if (list === '#foes') {
+        const less = document.createElement('button');
+        less.className = 'minus';
+        less.textContent = '−';
+        less.setAttribute('aria-label', `One fewer ${rate}`);
+        less.onclick = () => {
+          foes.splice(foes.lastIndexOf(e.id), 1);
+          if (foes.length && !foes.includes(lastFoe)) lastFoe = foes[foes.length - 1];
+          drawPicker();
+        };
+        row.append(less);
+      }
+      host.append(row);
     }
   }
 }
@@ -177,20 +214,52 @@ canvas.addEventListener('wheel', (e) => {
   zoomBy(Math.exp(clamp(e.deltaY, -120, 120) * 0.0016));
 }, { passive: false });
 
+const fightingEnemies = () => battle.enemies.filter((e) => e.status === 'fighting');
+const nearestTo = (p: { x: number; z: number }, ships: Ship[]) => {
+  const d = (e: Ship) => Math.hypot(e.x - p.x, e.z - p.z);
+  return ships.reduce<Ship | null>((a, b) => (!a || d(b) < d(a) ? b : a), null);
+};
+
 function updateAim() {
-  const { enemy, player } = battle;
-  player.cmd.aim = touch && follow ? { x: enemy.x + follow.x, z: enemy.z + follow.z } : scene.pick(mouse.x, mouse.y);
+  const { player } = battle;
+  const left = fightingEnemies();
+  if (touch) {
+    // Once she's beaten, the guns go to the nearest of her friends.
+    if (target.status !== 'fighting' && left.length) {
+      target = nearestTo(player, left)!;
+      if (follow) follow = { x: 0, z: 0 };
+    }
+    player.cmd.aim = follow ? { x: target.x + follow.x, z: target.z + follow.z } : scene.pick(mouse.x, mouse.y);
+    return;
+  }
+  const aim = (player.cmd.aim = scene.pick(mouse.x, mouse.y));
+  const near = nearestTo(aim, left);
+  if (!near || near === target) return;
+  // Pointing at a ship picks her out. Otherwise stay with the last one.
+  if (target.status !== 'fighting' || Math.hypot(near.x - aim.x, near.z - aim.z) < 70) target = near;
 }
 
-/** Steering takes a thumb, so an aim point laid near the enemy stays with her. You still judge the lead. */
+/** Steering takes a thumb, so an aim point laid near an enemy stays with her. You still judge the lead. */
 function aimByTouch(e: PointerEvent) {
   mouse.x = e.clientX;
   mouse.y = e.clientY;
   if (mode !== 'battle') return;
-  const { enemy } = battle;
   const p = scene.pick(mouse.x, mouse.y);
-  const off = { x: p.x - enemy.x, z: p.z - enemy.z };
+  const near = nearestTo(p, fightingEnemies()) ?? target;
+  const off = { x: p.x - near.x, z: p.z - near.z };
   follow = Math.hypot(off.x, off.z) < 70 ? off : null;
+  if (follow) target = near;
+}
+
+/** Steps through the enemies still fighting, nearest first. */
+function nextTarget() {
+  if (mode !== 'battle') return;
+  const { player } = battle;
+  const d = (e: Ship) => Math.hypot(e.x - player.x, e.z - player.z);
+  const left = fightingEnemies().sort((a, b) => d(a) - d(b));
+  if (!left.length) return;
+  target = left[(left.indexOf(target) + 1) % left.length];
+  follow = { x: 0, z: 0 };
 }
 
 function dragSea(e: PointerEvent) {
@@ -235,6 +304,7 @@ onPress('#more', () => trim(1));
 onPress('#less', () => trim(-1));
 onPress('#broadside', () => fire(false));
 onPress('#rolling', () => fire(true));
+$('#foe').addEventListener('pointerdown', () => touch && nextTarget());
 $('#pause').onclick = () => setPaused(true);
 $('#resume').onclick = () => setPaused(false);
 $('#mute').onclick = toggleSound;
@@ -248,7 +318,11 @@ addEventListener('pointerdown', (e) => setTouch(e.pointerType === 'touch'), true
 
 /** Turns events into what a lieutenant would shout. */
 function report(events: WorldEvent[]) {
-  const { player, enemy } = battle;
+  const { player, enemies } = battle;
+  // With more than one of them about, "she" isn't enough.
+  const many = enemies.length > 1;
+  const she = (s: Ship) => (many ? `The ${s.name}` : 'She');
+  const her = (s: Ship) => (many ? `The ${s.name}’s` : 'Her');
   const mine = (s: Ship) => s === player;
   let raked = 0;
   let raking = 0;
@@ -258,15 +332,15 @@ function report(events: WorldEvent[]) {
     if (e.type === 'mast') {
       const m = e.ship.spec.masts[e.index].name;
       if (mine(e.ship)) hud.say(`Our ${m} has gone by the board!`, 'bad');
-      else hud.say(`Her ${m} is down!`, 'good');
+      else hud.say(`${her(e.ship)} ${m} is down!`, 'good');
     }
-    if (e.type === 'rudder') mine(e.ship) ? hud.say('Our rudder’s shot away! Rigging tackles.', 'bad') : hud.say('Her rudder is gone!', 'good');
-    if (e.type === 'wheel') mine(e.ship) ? hud.say('A paddle wheel’s smashed! She’s pulling to that side.', 'bad') : hud.say('One of her wheels is smashed!', 'good');
-    if (e.type === 'ablaze') mine(e.ship) ? hud.say('We’re on fire! All hands to the pumps.', 'bad') : hud.say('She’s on fire!', 'good');
-    if (e.type === 'explode') mine(e.ship) ? hud.say('The magazine!', 'bad') : hud.say('Her magazine’s gone up!', 'good');
-    if (e.type === 'collide' && e.force > 2) hud.say('We’ve run aboard each other!', 'bad');
-    if (e.type === 'struck') mine(e.ship) ? hud.say('Our colours are down.', 'bad') : hud.say('She’s struck!', 'good');
-    if (e.type === 'sinking') mine(e.ship) ? hud.say('She’s going down under us!', 'bad') : hud.say(`The ${enemy.name} is sinking!`, 'good');
+    if (e.type === 'rudder') mine(e.ship) ? hud.say('Our rudder’s shot away! Rigging tackles.', 'bad') : hud.say(`${her(e.ship)} rudder is gone!`, 'good');
+    if (e.type === 'wheel') mine(e.ship) ? hud.say('A paddle wheel’s smashed! She’s pulling to that side.', 'bad') : hud.say(many ? `The ${e.ship.name} has lost a wheel!` : 'One of her wheels is smashed!', 'good');
+    if (e.type === 'ablaze') mine(e.ship) ? hud.say('We’re on fire! All hands to the pumps.', 'bad') : hud.say(`${she(e.ship)}${many ? ' is' : '’s'} on fire!`, 'good');
+    if (e.type === 'explode') mine(e.ship) ? hud.say('The magazine!', 'bad') : hud.say(`${her(e.ship)} magazine has gone up!`, 'good');
+    if (e.type === 'collide' && e.force > 2 && (mine(e.a) || mine(e.b))) hud.say('We’ve run aboard each other!', 'bad');
+    if (e.type === 'struck') mine(e.ship) ? hud.say('Our colours are down.', 'bad') : hud.say(`${she(e.ship)}${many ? ' has' : '’s'} struck!`, 'good');
+    if (e.type === 'sinking') mine(e.ship) ? hud.say('She’s going down under us!', 'bad') : hud.say(`The ${e.ship.name} is sinking!`, 'good');
   }
   if (bounced.me > 2 && !bounced.told) {
     bounced.told = true;
@@ -295,20 +369,29 @@ let shutWarned = false;
 let bounced = { me: 0, foe: 0, told: false };
 
 function finish(o: Outcome) {
-  const { player, enemy, world } = battle;
+  const { player, enemies, world } = battle;
+  const enemy = enemies[0];
+  const many = enemies.length > 1;
   const mins = Math.max(1, Math.round(world.time / 60));
   const lost = player.spec.crew - player.crew;
-  const bill = `${mins} ${mins === 1 ? 'minute' : 'minutes'} of action. We lost ${lost} hands, the ${enemy.name} ${enemy.spec.crew - enemy.crew}.`;
+  const theirs = enemies.reduce((n, e) => n + e.spec.crew - e.crew, 0);
+  const beaten = enemies.filter((e) => e.status !== 'fighting');
+  const taken = beaten.filter((e) => e.status === 'struck').length;
+  const tally = [taken && `${taken} struck`, beaten.length - taken && `${beaten.length - taken} sunk`, enemies.length - beaten.length && `${enemies.length - beaten.length} still fighting`].filter(Boolean).join(', ');
+  const bill = `${mins} ${mins === 1 ? 'minute' : 'minutes'} of action. ${many ? `Of ${enemies.length} ships: ${tally}. ` : ''}We lost ${lost} hands, ${many ? 'they lost' : `the ${enemy.name}`} ${theirs.toLocaleString('en')}.`;
   const [title, text] =
     o === 'won'
-      ? [enemy.blownUp ? 'She blows up' : enemy.status === 'struck' ? 'She strikes her colours' : 'The enemy founders', bill]
+      ? [many ? 'The squadron is beaten' : enemy.blownUp ? 'She blows up' : enemy.status === 'struck' ? 'She strikes her colours' : 'The enemy founders', bill]
       : o === 'lost'
         ? [player.status === 'struck' ? 'You have struck' : `The ${player.name} is lost`, bill]
-        : pressure(enemy) > pressure(player) + 0.1
-          ? ['She has run for it', `The ${enemy.name} is out of reach, with the worse of it. ${bill}`]
-          : ['Contact lost', bill];
+        : many
+          ? [beaten.length ? 'The rest have run for it' : 'Contact lost', bill]
+          : pressure(enemy) > pressure(player) + 0.1
+            ? ['She has run for it', `The ${enemy.name} is out of reach, with the worse of it. ${bill}`]
+            : ['Contact lost', bill];
   $('#verdict-title').textContent = title;
   $('#verdict-text').textContent = text;
+  $('#again').textContent = many ? 'Fight them again' : 'Fight her again';
   setMode('over');
   $('#again').focus({ preventScroll: true });
 }
@@ -319,7 +402,7 @@ function frame(now: number) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
-  const { world, player, enemy } = battle;
+  const { world, player } = battle;
   const pace = paused ? 0 : mode === 'battle' && keys.has('KeyT') ? 3 : 1;
   const simDt = dt * pace;
 
@@ -335,14 +418,13 @@ function frame(now: number) {
 
   if (mode !== 'menu') {
     report(events);
-    hud.update(player, enemy, world.wind);
-    const p = scene.project(enemy.x, enemy.z);
-    hud.track(p, enemy.status !== 'sunk');
+    hud.update(player, target, world.wind);
+    hud.track(target, (e) => scene.project(e.x, e.z));
   }
   const fighting = mode === 'battle' && player.status === 'fighting' && !ended;
   const side = sideOf(player, player.cmd.aim);
   scene.showAim(fighting ? player : null, side, fighting ? solve(player, side, player.cmd.aim, player.ammo) : null, player.ammo, loadedFrac(player, side));
-  scene.render(world, player, enemy.status === 'sunk' ? null : enemy, simDt, dt);
+  scene.render(world, player, target.status === 'sunk' ? null : target, simDt, dt);
 
   // Let the end of the fight play out before putting a panel over it.
   const result = outcome(battle);

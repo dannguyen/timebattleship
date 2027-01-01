@@ -55,10 +55,15 @@ export function createCaptain(opts: AiOptions): Controller {
   let thinkIn = 0;
   let ammoIn = 0;
   let steady = 0;
+  let target: Ship | null = null;
   let err = { range: 0, brg: 0 };
 
   return (world, me, dt) => {
-    const foe = world.nearestEnemy(me);
+    // Stay with one opponent until she is beaten or another is much nearer.
+    const near = world.nearestEnemy(me);
+    const gap = (s: Ship) => Math.hypot(s.x - me.x, s.z - me.z);
+    if (!target || target.status !== 'fighting' || (near && gap(near) < gap(target) * 0.7)) target = near;
+    const foe = target;
     if (!foe) {
       me.cmd.helm = 0;
       me.cmd.sail = 1;
@@ -108,12 +113,26 @@ export function createCaptain(opts: AiOptions): Controller {
     const raking = Math.abs(Math.cos(bearing(me.x - foe.x, me.z - foe.z) - foe.heading)) > 0.8;
     const enough = live > 0 && ready >= live * (raking ? 0.5 : 0.85);
     steady = sol.bears && inReach && enough ? steady + dt : 0;
-    if (steady > reaction && Math.abs(sol.rollError) < 0.18 * DEG) {
+    if (steady > reaction && !friendInTheWay(world, me, lead) && Math.abs(sol.rollError) < 0.18 * DEG) {
       me.cmd.fire = { side, rolling: raking || dist > 150 };
       err = { range: rng.gauss() * aimError, brg: rng.gauss() * aimError * 0.25 };
       steady = 0;
     }
   };
+}
+
+/** Is a consort in, or nearly in, the path of a broadside at this point? */
+function friendInTheWay(world: World, me: Ship, at: { x: number; z: number }): boolean {
+  const dx = at.x - me.x;
+  const dz = at.z - me.z;
+  const r = Math.hypot(dx, dz) || 1;
+  return world.ships.some((s) => {
+    if (s === me || s.team !== me.team || s.status === 'sunk') return false;
+    const along = ((s.x - me.x) * dx + (s.z - me.z) * dz) / r;
+    const aside = Math.abs((s.x - me.x) * dz - (s.z - me.z) * dx) / r;
+    // Shot that misses carries on, so look past the target too.
+    return along > 0 && along < r + 120 && aside < 12 + 0.42 * (me.spec.length + s.spec.length);
+  });
 }
 
 function wantsToRun(me: Ship, foe: Ship): boolean {
@@ -143,11 +162,12 @@ function steer(me: Ship, plan: Plan) {
 }
 
 function choosePlan(world: World, me: Ship, foe: Ship, fleeing: boolean, prefer: number, last: Plan | null): Plan {
+  const friends = world.ships.filter((s) => s !== me && s !== foe && s.status !== 'sunk' && Math.hypot(s.x - me.x, s.z - me.z) < 320);
   let best: Plan | null = null;
   for (let i = 0; i < 24; i++) {
     const heading = wrap(i * 15 * DEG);
     for (const turn of [-1, 1] as const) {
-      let score = imagine(world, me, foe, heading, turn, fleeing, prefer);
+      let score = imagine(world, me, foe, friends, heading, turn, fleeing, prefer);
       if (last) {
         score += 0.5 * Math.cos(heading - last.heading);
         if (last.turn === turn) score += 0.25;
@@ -162,7 +182,7 @@ function choosePlan(world: World, me: Ship, foe: Ship, fleeing: boolean, prefer:
 const isLong = (prefer: number) => prefer > 200;
 
 /** Plays one course forward against a foe who carries on as she is, and scores it. */
-function imagine(world: World, me: Ship, foe: Ship, heading: number, turn: Side, fleeing: boolean, prefer: number): number {
+function imagine(world: World, me: Ship, foe: Ship, others: Ship[], heading: number, turn: Side, fleeing: boolean, prefer: number): number {
   const wind = world.wind;
   let { x, z, speed } = me;
   let h = me.heading;
@@ -198,6 +218,12 @@ function imagine(world: World, me: Ship, foe: Ship, heading: number, turn: Side,
 
     let now = 0;
     if (r < 42) now -= 3 * (1 - r / 60);
+    // Everyone else, friend or foe, struck or not, is something to keep clear of.
+    for (const o of others) {
+      const od = forward(o.heading);
+      const q = Math.hypot(o.x + od.x * o.speed * t - x, o.z + od.z * o.speed * t - z);
+      if (q < 85) now -= 2.6 * (1 - q / 85);
+    }
     // Lying in irons is the worst place to be.
     if (!steaming && Math.abs(windAngle(h, wind)) < noGo(me.spec)) now -= speed < 2.5 ? 1.2 : 0.25;
 

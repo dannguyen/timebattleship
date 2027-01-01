@@ -32,7 +32,7 @@ const LIVERIES: Record<Era, Livery[]> = {
 };
 
 const PITCH = 50 * (Math.PI / 180);
-const MAX_SHOTS = 500;
+const MAX_SHOTS = 2000;
 
 export class Scene {
   readonly renderer: THREE.WebGLRenderer;
@@ -44,7 +44,7 @@ export class Scene {
   private smoke = new Particles({ capacity: 5000, ragged: 0.8, order: 5 });
   private foam = new Particles({ capacity: 4500, ragged: 1.1, order: 1, flat: true });
   private spray = new Particles({ capacity: 2500, ragged: 0.5, order: 4 });
-  private flash = new Particles({ capacity: 400, ragged: 0.4, order: 6, additive: true });
+  private flash = new Particles({ capacity: 900, ragged: 0.4, order: 6, additive: true });
   private shots: THREE.InstancedMesh;
   private aim = new AimOverlay();
   private focus = new THREE.Vector3();
@@ -98,6 +98,8 @@ export class Scene {
     this.models.clear();
     for (const p of [this.smoke, this.foam, this.spray, this.flash]) p.clear();
     this.ocean.reset();
+    // A fleet action shares the same smoke budget.
+    this.puffs = clamp(13 - world.ships.length, 5, 11);
     for (const ship of world.ships) {
       const m = new ShipModel(ship, LIVERIES[ship.spec.era][ship.team % 2]);
       this.models.set(ship.id, m);
@@ -152,6 +154,7 @@ export class Scene {
     }
   }
 
+  private puffs = 11;
   private earshot = (x: number, z: number) => Math.hypot(x - this.focus.x, z - this.focus.z);
 
   private fireGun(x: number, y: number, z: number, brg: number) {
@@ -160,7 +163,7 @@ export class Scene {
     const r = Math.random;
     this.flash.add({ x: x + dx * 2, y, z: z + dz * 2, life: 0.13, size: 3.4, grow: 2, alpha: 1, color: [1, 0.72, 0.3] });
     this.flash.add({ x: x + dx * 5, y, z: z + dz * 5, life: 0.09, size: 2.2, grow: 2, alpha: 0.9, color: [1, 0.55, 0.16] });
-    for (let i = 0; i < 11; i++) {
+    for (let i = 0; i < this.puffs; i++) {
       const push = 8 + r() * 42;
       const g = 0.8 + r() * 0.16;
       this.smoke.add({
