@@ -1,6 +1,6 @@
 import { AMMO, TUNING, type AmmoId } from '../sim/config';
 import { clamp, wrap } from '../sim/math';
-import { inIrons, resolve, type Ship, type Side, type Wind } from '../sim/ship';
+import { inIrons, noGo, portsShut, resolve, type Ship, type Side, type Wind } from '../sim/ship';
 import { halfWidth } from '../sim/specs';
 
 const $ = <T extends Element = HTMLElement>(sel: string) => document.querySelector(sel) as unknown as T;
@@ -29,7 +29,11 @@ class DeckPlan {
     host.replaceChildren();
     const s = ship.spec;
     const L = s.length;
-    const root = svg('svg', { viewBox: `${-L / 2 - 4} ${-s.beam / 2 - 5} ${L + 8} ${s.beam + 10}`, class: 'plan' }, host);
+    // Gun decks are drawn as rows, the lowest outermost.
+    const rows = s.decks.length;
+    const tall = rows > 1 ? 2.3 : 3.2;
+    const pad = 2.3 + tall * rows * 0.9;
+    const root = svg('svg', { viewBox: `${-L / 2 - 4} ${-s.beam / 2 - pad} ${L + 8} ${s.beam + pad * 2}`, class: 'plan' }, host);
     const pts: string[] = [];
     for (let i = 0; i <= 40; i++) pts.push(`${L / 2 - (L * i) / 40 - L / 2 - L / 2 + (L * i) / 20},${halfWidth(s, L / 2 - (L * i) / 40)}`);
     const edge = pts.map((p) => p.split(',').map(Number));
@@ -38,10 +42,14 @@ class DeckPlan {
     const clip = svg('clipPath', { id: `hull-${ship.id}` }, root);
     svg('path', { d }, clip);
     this.water = svg('rect', { x: -L / 2, width: L, y: s.beam / 2, height: 0, class: 'plan-water', 'clip-path': `url(#hull-${ship.id})` }, root);
+    const gunY = (side: Side, f: number, deck: number) => {
+      const out = halfWidth(s, f) - 0.9 + (rows - 1 - deck) * (tall + 0.35);
+      return side > 0 ? out : -out - tall;
+    };
     for (const side of [-1, 1] as const)
       for (const g of ship.guns[side])
         this.guns[side].push(
-          svg('rect', { x: -g.f - 0.55, y: side > 0 ? halfWidth(s, g.f) - 0.9 : -halfWidth(s, g.f) - 2.3, width: 1.1, height: 3.2, class: 'gun' }, root),
+          svg('rect', { x: -g.f - 0.55, y: gunY(side, g.f, g.deck), width: 1.1, height: tall, class: 'gun' }, root),
         );
     for (const m of s.masts) this.masts.push(svg('circle', { cx: -m.f, cy: 0, r: 1.7, class: 'mast' }, root));
     this.rudder = svg('rect', { x: L / 2, y: -0.45, width: 3, height: 0.9, class: 'rudder' }, root);
@@ -51,7 +59,7 @@ class DeckPlan {
     const s = this.ship;
     for (const side of [-1, 1] as const)
       s.guns[side].forEach((g, i) => {
-        const state = !g.alive ? 'lost' : g.timer <= 0 ? 'ready' : 'loading';
+        const state = !g.alive ? 'lost' : g.deck === 0 && portsShut(s, side) ? 'shut' : g.timer <= 0 ? 'ready' : 'loading';
         const e = this.guns[side][i];
         if (e.dataset.s !== state) e.dataset.s = state;
         e.style.opacity = state === 'loading' ? String(0.25 + 0.5 * clamp(1 - g.timer / s.spec.reload, 0, 1)) : '1';
@@ -76,8 +84,7 @@ export class Hud {
     const r = $('#rose');
     svg('circle', { r: 46, class: 'rose-ring' }, r);
     for (let i = 0; i < 16; i++) svg('line', { y1: -46, y2: i % 4 ? -42 : -38, transform: `rotate(${i * 22.5})`, class: 'rose-tick' }, r);
-    const a = TUNING.sailing.noGo;
-    const wedge = svg('path', { d: `M0 0L${-Math.sin(a) * 45} ${-Math.cos(a) * 45}A45 45 0 0 1 ${Math.sin(a) * 45} ${-Math.cos(a) * 45}Z`, class: 'rose-nogo' }, r);
+    const wedge = svg('path', { class: 'rose-nogo' }, r);
     const wind = svg('path', { d: 'M0 -26L-7 -44L0 -40L7 -44Z', class: 'rose-wind' }, r);
     const ship = svg('path', { d: 'M0 -24C7 -12 7 8 4.5 20L-4.5 20C-7 8 -7 -12 0 -24Z', class: 'rose-ship' }, r);
     this.rose = { ship, wedge, wind };
@@ -95,6 +102,8 @@ export class Hud {
   load(player: Ship, enemy: Ship) {
     this.mine = new DeckPlan($('#my-plan'), player);
     this.theirs = new DeckPlan($('#foe-plan'), enemy);
+    const a = noGo(player.spec);
+    this.rose.wedge.setAttribute('d', `M0 0L${-Math.sin(a) * 45} ${-Math.cos(a) * 45}A45 45 0 0 1 ${Math.sin(a) * 45} ${-Math.cos(a) * 45}Z`);
     $('#my-name').textContent = player.name;
     $('#foe-name').textContent = enemy.name;
     $('#foe-rate').textContent = enemy.spec.rate;
@@ -122,8 +131,9 @@ export class Hud {
     this.rose.wind.setAttribute('transform', `rotate(${deg(wind.from)})`);
     const irons = inIrons(player, wind);
     const off = Math.abs(deg(wrap(wind.from - player.heading)));
-    $('#point').textContent = irons ? 'In irons' : off < 56 ? 'Too near the wind' : off < 78 ? 'Close-hauled' : off < 105 ? 'Beam reach' : off < 155 ? 'Broad reach' : 'Running';
-    $('#point').classList.toggle('alarm', off < 56);
+    const tight = deg(noGo(player.spec));
+    $('#point').textContent = irons ? 'In irons' : off < tight ? 'Too near the wind' : off < Math.min(78, tight + 22) ? 'Close-hauled' : off < 105 ? 'Beam reach' : off < 155 ? 'Broad reach' : 'Running';
+    $('#point').classList.toggle('alarm', off < tight);
     $('#speed').textContent = `${player.speed < 0 ? '−' : ''}${Math.abs(player.speed).toFixed(1)} kn`;
 
     document.querySelectorAll<HTMLElement>('#sails i').forEach((e, i) => {

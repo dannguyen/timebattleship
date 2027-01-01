@@ -1,4 +1,4 @@
-import { AMMO, TUNING, type AmmoId } from './config';
+import { AMMO, type AmmoId } from './config';
 import { offBeam, solve } from './gunnery';
 import { DEG, Rng, bearing, clamp, forward, wrap } from './math';
 import {
@@ -6,6 +6,7 @@ import {
   inIrons,
   loadedFrac,
   maxRange,
+  noGo,
   pressure,
   rigFrac,
   speedTau,
@@ -71,11 +72,11 @@ export function createCaptain(opts: AiOptions): Controller {
     // Caught in irons: stop scheming and let her fall off onto the nearer tack.
     if (inIrons(me, world.wind)) {
       const lean: Side = windAngle(me.heading, world.wind) > 0 ? 1 : -1;
-      plan = { heading: wrap(world.wind.from - lean * 85 * DEG), turn: -lean as Side, score: 0 };
+      plan = { heading: wrap(world.wind.from - lean * (noGo(me.spec) + 30 * DEG)), turn: -lean as Side, score: 0 };
       thinkIn = 2;
     }
     steer(me, plan);
-    me.cmd.sail = fleeing || dist > 260 || Math.abs(windAngle(me.heading, world.wind)) < TUNING.sailing.noGo ? 3 : 2;
+    me.cmd.sail = fleeing || dist > 260 || Math.abs(windAngle(me.heading, world.wind)) < noGo(me.spec) ? 3 : 2;
 
     ammoIn -= dt;
     if (ammoIn <= 0) {
@@ -111,7 +112,10 @@ export function createCaptain(opts: AiOptions): Controller {
 function wantsToRun(me: Ship, foe: Ship): boolean {
   const mine = pressure(me) / me.stubbornness;
   const theirs = pressure(foe) / foe.stubbornness;
-  return (mine > 0.82 && mine > theirs + 0.3 && rigFrac(me) > 0.6) || gunsAlive(me) < 0.15;
+  // No point showing her your stern unless you can outsail her.
+  const legs = (s: Ship) => s.spec.maxSpeed * rigFrac(s) * (1 - 0.45 * s.flood);
+  const canOutrun = legs(me) > legs(foe) * 1.02;
+  return canOutrun && ((mine > 0.82 && mine > theirs + 0.3) || gunsAlive(me) < 0.15);
 }
 
 function chooseAmmo(me: Ship, foe: Ship, dist: number, fleeing: boolean): AmmoId {
@@ -162,7 +166,7 @@ function imagine(world: World, me: Ship, foe: Ship, heading: number, turn: Side,
     const turned = turnAuthority(me, speed) * STEP;
     h = wrap(h + way * (Math.abs(off) < 25 * DEG ? Math.min(Math.abs(off), turned) : turned));
     const target = targetSpeed(me, h, sail, wind);
-    speed += ((target - speed) / speedTau(speed, target)) * STEP;
+    speed += ((target - speed) / speedTau(me, speed, target)) * STEP;
     const d = forward(h);
     x += d.x * speed * STEP;
     z += d.z * speed * STEP;
@@ -182,7 +186,7 @@ function imagine(world: World, me: Ship, foe: Ship, heading: number, turn: Side,
     let now = 0;
     if (r < 42) now -= 3 * (1 - r / 60);
     // Lying in irons is the worst place to be.
-    if (Math.abs(windAngle(h, wind)) < TUNING.sailing.noGo) now -= speed < 2.5 ? 1.2 : 0.25;
+    if (Math.abs(windAngle(h, wind)) < noGo(me.spec)) now -= speed < 2.5 ? 1.2 : 0.25;
 
     const close = clamp(1.25 - r / 300, 0, 1);
     const sternOn = back > 2.5 || back < -2.5 ? 1.5 : 0;
@@ -197,7 +201,8 @@ function imagine(world: World, me: Ship, foe: Ship, heading: number, turn: Side,
       now += r / 180 - underFire * exposed * 1.2 + shot * 0.3;
     } else {
       now += shot * 1.5 - underFire * exposed * 0.7;
-      now -= Math.min(1.6, Math.abs(r - prefer) / 190);
+      // Keeps rising with distance, or ships that overshoot would never turn back.
+      now -= Math.min(1.6, Math.abs(r - prefer) / 190) + Math.max(0, r - 350) / 250;
       const gauge = (-dx * Math.sin(wind.from) + dz * Math.cos(wind.from)) / Math.max(r, 1);
       now += gauge * 0.18;
     }

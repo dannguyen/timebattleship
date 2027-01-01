@@ -9,10 +9,17 @@ import { Particles } from './particles';
 import { ShipModel, type Livery } from './shipModel';
 import type { Sound } from './audio';
 
-const LIVERIES: Livery[] = [
-  { hull: '#1d1f24', stripe: '#d09a3e', trim: '#2f5d73', sail: '#f1e6cb', flag: ['#1e4f86', '#f4ead0'] },
-  { hull: '#2a1b18', stripe: '#a8362b', trim: '#e2d3b0', sail: '#dccdb0', flag: ['#b3271e', '#f0c542'] },
-];
+/** By century, then by team. Ochre, varnish and painted upperworks give way to black with gun-deck stripes. */
+const LIVERIES: Record<'old' | 'new', Livery[]> = {
+  old: [
+    { hull: '#b98535', stripe: '#cf9c48', wale: '#1b1917', trim: '#24507c', sail: '#eee2c6', flag: ['#1e4f86', '#f4ead0'] },
+    { hull: '#7d3f22', stripe: '#96502b', wale: '#1b1513', trim: '#b02c22', sail: '#d8c8a9', flag: ['#b3271e', '#f0c542'] },
+  ],
+  new: [
+  { hull: '#1d1f24', wale: '#1d1f24', stripe: '#d09a3e', trim: '#2f5d73', sail: '#f1e6cb', flag: ['#1e4f86', '#f4ead0'] },
+  { hull: '#2a1b18', wale: '#2a1b18', stripe: '#a8362b', trim: '#e2d3b0', sail: '#dccdb0', flag: ['#b3271e', '#f0c542'] },
+  ],
+};
 
 const PITCH = 50 * (Math.PI / 180);
 const MAX_SHOTS = 500;
@@ -82,7 +89,7 @@ export class Scene {
     for (const p of [this.smoke, this.foam, this.spray, this.flash]) p.clear();
     this.ocean.reset();
     for (const ship of world.ships) {
-      const m = new ShipModel(ship, LIVERIES[ship.team % LIVERIES.length]);
+      const m = new ShipModel(ship, LIVERIES[ship.spec.year < 1800 ? 'old' : 'new'][ship.team % 2]);
       this.models.set(ship.id, m);
       this.scene.add(m.root);
     }
@@ -109,7 +116,7 @@ export class Scene {
     for (const e of events) {
       if (e.type === 'gun') {
         this.fireGun(e.x, e.y, e.z, e.bearing);
-        this.models.get(e.ship.id)?.kick(e.side, this.alongKeel(e.ship, e.x, e.z));
+        this.models.get(e.ship.id)?.kick(e.side, e.gun);
         this.sound.gun(this.earshot(e.x, e.z));
         if (e.ship.id === playerId) this.shake = Math.min(1, this.shake + 0.09);
       } else if (e.type === 'splash') {
@@ -124,11 +131,6 @@ export class Scene {
         this.sound.timber(this.earshot(at.x, at.z));
       }
     }
-  }
-
-  private alongKeel(s: Ship, x: number, z: number) {
-    const f = forward(s.heading);
-    return (x - s.x) * f.x + (z - s.z) * f.z;
   }
 
   private earshot = (x: number, z: number) => Math.hypot(x - this.focus.x, z - this.focus.z);

@@ -5,40 +5,77 @@ import { createShip, type Ship } from './ship';
 import { SPECS, type SpecId } from './specs';
 import { World, type Controller } from './world';
 
-export interface Opponent {
+export interface Entry {
   id: SpecId;
-  name: string;
+  /** Her name under your colours, and under the enemy's. All invented. */
+  names: [string, string];
   blurb: string;
+  /** How much an enemy crew will take before striking. */
   stubbornness: number;
   ai: Omit<AiOptions, 'seed'>;
 }
 
-/** Original ships; none of these names belong to a real action. */
-export const PLAYER_SHIP = { spec: 'frigate' as SpecId, name: 'Resolve' };
-
-export const OPPONENTS: Opponent[] = [
+/** Every ship you can command or meet, oldest first. */
+export const FLEET: Entry[] = [
+  {
+    id: 'xebec',
+    names: ['Salamander', 'Tramontana'],
+    blurb: 'Lateen sails point much closer to the wind than square ones. Light guns, thin sides and a big crew.',
+    stubbornness: 0.85,
+    ai: { aimError: 0.08, reaction: 1, preferRange: 95 },
+  },
+  {
+    id: 'frigate32',
+    names: ['Constance', 'Ardente'],
+    blurb: 'A 12-pounder frigate. Sags to leeward, and slow match makes her guns go off late and raggedly.',
+    stubbornness: 0.95,
+    ai: { aimError: 0.06, reaction: 0.8, preferRange: 110 },
+  },
+  {
+    id: 'threedecker',
+    names: ['Sovereign', 'Gran Monarca'],
+    blurb: 'Three decks, up to 42-pounders, and 850 men. Slow to turn and to load. Her lower lee ports shut when she heels.',
+    stubbornness: 0.95,
+    ai: { aimError: 0.065, reaction: 1, preferRange: 120 },
+  },
+  {
+    id: 'sloop',
+    names: ['Kestrel', 'Hirondelle'],
+    blurb: 'Tiny and nimble, with eight 6-pounders a side. Live by her helm.',
+    stubbornness: 0.85,
+    ai: { aimError: 0.075, reaction: 1, preferRange: 90 },
+  },
+  {
+    id: 'seventyfour',
+    names: ['Inflexible', 'Magistral'],
+    blurb: 'The best all-round ship of her century: 36-pounders below, copper on her bottom, and decent speed.',
+    stubbornness: 0.95,
+    ai: { aimError: 0.055, reaction: 0.8, preferRange: 120 },
+  },
   {
     id: 'corvette',
-    name: 'Sirocco',
-    blurb: 'Light, quick and handy. Catch her before she crosses your stern.',
+    names: ['Swallow', 'Sirocco'],
+    blurb: 'Light, quick and handy, with gunlocks that fire the moment you order it.',
     stubbornness: 0.85,
     ai: { aimError: 0.08, reaction: 1.1, preferRange: 110 },
   },
   {
     id: 'frigate',
-    name: 'Vigilante',
-    blurb: 'Your equal in guns and speed. The better captain wins.',
+    names: ['Resolve', 'Vigilante'],
+    blurb: 'Fast, weatherly and crisp in her gunnery. The all-rounder.',
     stubbornness: 0.95,
     ai: { aimError: 0.06, reaction: 0.8, preferRange: 115 },
   },
   {
     id: 'heavy',
-    name: 'Leviatán',
-    blurb: 'A third more guns and thick sides. Don’t trade broadsides with her.',
+    names: ['Paragon', 'Leviatán'],
+    blurb: 'A 24-pounder frigate with thick sides. Newer guns tear through last century’s ships, even bigger ones.',
     stubbornness: 0.9,
     ai: { aimError: 0.05, reaction: 0.7, preferRange: 130 },
   },
 ];
+
+export const entry = (id: SpecId) => FLEET.find((e) => e.id === id)!;
 
 export type Outcome = 'won' | 'lost' | 'parted';
 
@@ -48,14 +85,15 @@ export interface Battle {
   enemy: Ship;
 }
 
-export function createBattle(opponentId: SpecId, seed: number, playerAi?: Controller): Battle {
+export function createBattle(ownId: SpecId, opponentId: SpecId, seed: number, playerAi?: Controller): Battle {
   const world = new World(seed);
   const rng = world.rng;
-  const opp = OPPONENTS.find((o) => o.id === opponentId)!;
+  const own = entry(ownId);
+  const opp = entry(opponentId);
 
   // Both ships start reaching across the wind, on converging courses.
   const across = wrap(world.wind.from + (rng.chance(0.5) ? 1 : -1) * 1.7);
-  const player = createShip(1, 0, PLAYER_SHIP.name, SPECS[PLAYER_SHIP.spec], { x: 0, z: 0, heading: across }, rng);
+  const player = createShip(1, 0, own.names[0], SPECS[own.id], { x: 0, z: 0, heading: across }, rng);
   const where = wrap(world.wind.from + rng.range(-1, 1) + (rng.chance(0.5) ? Math.PI : 0));
   const dist = rng.range(380, 430);
   const ex = Math.sin(where) * dist;
@@ -64,7 +102,7 @@ export function createBattle(opponentId: SpecId, seed: number, playerAi?: Contro
   const a = wrap(world.wind.from + 1.7);
   const b = wrap(world.wind.from - 1.7);
   const heading = Math.cos(a - toPlayer) > Math.cos(b - toPlayer) ? a : b;
-  const enemy = createShip(2, 1, opp.name, SPECS[opp.id], { x: ex, z: ez, heading }, rng);
+  const enemy = createShip(2, 1, opp.names[1], SPECS[opp.id], { x: ex, z: ez, heading }, rng);
   player.stubbornness = 1.05;
   enemy.stubbornness = opp.stubbornness;
 

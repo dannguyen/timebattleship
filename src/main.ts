@@ -1,10 +1,10 @@
 import { createCaptain } from './sim/ai';
-import { OPPONENTS, createBattle, outcome, type Battle, type Outcome } from './sim/battle';
+import { FLEET, createBattle, entry, outcome, type Battle, type Outcome } from './sim/battle';
 import { TUNING, type AmmoId } from './sim/config';
 import { sideOf, solve } from './sim/gunnery';
 import { clamp } from './sim/math';
-import { loadedFrac, pressure, type Ship } from './sim/ship';
-import { SPECS, type SpecId } from './sim/specs';
+import { loadedFrac, portsShut, pressure, type Ship } from './sim/ship';
+import { SPECS, broadsideWeight, type SpecId } from './sim/specs';
 import type { WorldEvent } from './sim/world';
 import { Sound } from './view/audio';
 import { Hud } from './view/hud';
@@ -25,7 +25,8 @@ setTouch(matchMedia('(pointer: coarse)').matches);
 type Mode = 'menu' | 'battle' | 'over';
 let mode: Mode = 'menu';
 let battle: Battle;
-let foe: SpecId = 'frigate';
+let own: SpecId = 'heavy';
+let foe: SpecId = 'seventyfour';
 let paused = false;
 let ended = 0;
 const keys = new Set<string>();
@@ -52,7 +53,7 @@ function setPaused(p: boolean) {
 
 function showMenu() {
   const seed = newSeed();
-  battle = createBattle('frigate', seed, createCaptain({ seed }));
+  battle = createBattle(own, foe, seed, createCaptain({ seed }));
   // Skip the approach so there is something to look at.
   for (let i = 0; i < 60 * 25; i++) battle.world.step();
   battle.world.events = [];
@@ -60,9 +61,9 @@ function showMenu() {
   setMode('menu');
 }
 
-function startBattle(id: SpecId) {
-  foe = id;
-  battle = createBattle(id, newSeed());
+function startBattle() {
+  battle = createBattle(own, foe, newSeed());
+  shutWarned = false;
   ended = 0;
   follow = touch ? { x: 0, z: 0 } : null;
   scene.load(battle.world, battle.player);
@@ -86,13 +87,39 @@ function fire(rolling: boolean) {
   else player.cmd.fire = { side, rolling };
 }
 
-for (const o of OPPONENTS) {
-  const b = document.createElement('button');
-  b.innerHTML = `<b>${o.name}</b>${SPECS[o.id].rate}<em>${o.blurb}</em>`;
-  b.onclick = () => startBattle(o.id);
-  $('#foes').append(b);
+/** Two columns of the same ships: one to command, one to meet. */
+function drawPicker() {
+  for (const [list, chosen, team] of [
+    ['#own', own, 0],
+    ['#foes', foe, 1],
+  ] as const) {
+    for (const b of document.querySelectorAll<HTMLElement>(`${list} button`)) b.setAttribute('aria-pressed', String(b.dataset.id === chosen));
+    const s = SPECS[chosen];
+    const e = entry(chosen);
+    $(`${list} .about`).innerHTML = `<b>${e.names[team]}</b> ${broadsideWeight(s)} lb broadside, ${s.crew} men. ${e.blurb}`;
+  }
 }
-$('#again').onclick = () => startBattle(foe);
+for (const list of ['#own', '#foes']) {
+  const host = $(`${list} .ships`);
+  for (const [label, from, to] of [['18th century', 1700, 1800], ['19th century', 1800, 1900]] as const) {
+    const h = document.createElement('h3');
+    h.textContent = label;
+    host.append(h);
+    for (const e of FLEET.filter((x) => SPECS[x.id].year >= from && SPECS[x.id].year < to)) {
+      const b = document.createElement('button');
+      b.dataset.id = e.id;
+      b.innerHTML = `${SPECS[e.id].rate}<small>${SPECS[e.id].year}</small>`;
+      b.onclick = () => {
+        if (list === '#own') own = e.id;
+        else foe = e.id;
+        drawPicker();
+      };
+      host.append(b);
+    }
+  }
+}
+$('#fight').onclick = startBattle;
+$('#again').onclick = startBattle;
 $('#back').onclick = showMenu;
 $('#quit').onclick = showMenu;
 
@@ -236,6 +263,10 @@ function report(events: WorldEvent[]) {
     if (e.type === 'struck') mine(e.ship) ? hud.say('Our colours are down.', 'bad') : hud.say('She’s struck!', 'good');
     if (e.type === 'sinking') mine(e.ship) ? hud.say('She’s going down under us!', 'bad') : hud.say(`The ${enemy.name} is sinking!`, 'good');
   }
+  if (!shutWarned && (portsShut(player, 1) || portsShut(player, -1))) {
+    shutWarned = true;
+    hud.say('Lower lee ports are under water. Take in sail to open them.', 'bad');
+  }
   const t = battle.world.time;
   if (raked && t - lastRake.me > 12) {
     lastRake.me = t;
@@ -247,6 +278,7 @@ function report(events: WorldEvent[]) {
   }
 }
 const lastRake = { me: -99, foe: -99 };
+let shutWarned = false;
 
 function finish(o: Outcome) {
   const { player, enemy, world } = battle;
@@ -257,7 +289,7 @@ function finish(o: Outcome) {
     o === 'won'
       ? [enemy.status === 'struck' ? 'She strikes her colours' : 'The enemy founders', bill]
       : o === 'lost'
-        ? [player.status === 'struck' ? 'You have struck' : 'The Resolve is lost', bill]
+        ? [player.status === 'struck' ? 'You have struck' : `The ${player.name} is lost`, bill]
         : pressure(enemy) > pressure(player) + 0.1
           ? ['She has run for it', `The ${enemy.name} is out of reach, with the worse of it. ${bill}`]
           : ['Contact lost', bill];
@@ -310,6 +342,7 @@ function frame(now: number) {
   }
 }
 
+drawPicker();
 showMenu();
 requestAnimationFrame(frame);
 if (import.meta.env.DEV) Object.assign(window, { game: () => ({ battle, mode, scene }) });

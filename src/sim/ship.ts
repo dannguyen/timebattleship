@@ -7,6 +7,11 @@ export const SIDES: readonly Side[] = [-1, 1];
 
 export interface Gun {
   f: number;
+  /** Muzzle height above the water. */
+  y: number;
+  /** Weight of shot, in pounds. */
+  shot: number;
+  deck: number;
   alive: boolean;
   /** Seconds until loaded. */
   timer: number;
@@ -82,13 +87,18 @@ export function createShip(
   rng: Rng,
 ): Ship {
   const battery = (): Gun[] =>
-    Array.from({ length: spec.gunsPerSide }, (_, i) => ({
-      f: gunPosition(spec, i),
-      alive: true,
-      timer: 0,
-      fuse: null,
-      rolling: false,
-    }));
+    spec.decks.flatMap((d, deck) =>
+      Array.from({ length: d.guns }, (_, i) => ({
+        f: spec.length * (d.from + ((d.to - d.from) * i) / (d.guns - 1)),
+        y: d.y,
+        shot: d.shot,
+        deck,
+        alive: true,
+        timer: 0,
+        fuse: null,
+        rolling: false,
+      })),
+    );
   return {
     id,
     team,
@@ -117,12 +127,13 @@ export function createShip(
   };
 }
 
-/** Guns are numbered from the bow aft. */
-export function gunPosition(spec: ShipSpec, i: number): number {
-  const front = spec.length * 0.31;
-  const back = -spec.length * 0.42;
-  return front + ((back - front) * i) / (spec.gunsPerSide - 1);
-}
+/** A big ship pressed by her canvas buries her lower lee gunports, so they have to be shut. */
+export const portsShut = (s: Ship, side: Side) =>
+  s.spec.decks.length > 1 && s.spec.decks[0].y < TUNING.gunnery.lowPortHeight && side * s.heel > TUNING.gunnery.portShutHeel;
+
+/** Loaded, manned and able to run out. */
+export const canFire = (s: Ship, side: Side, g: Gun) =>
+  g.alive && g.timer <= 0 && g.fuse === null && !(g.deck === 0 && portsShut(s, side));
 
 export const crewFrac = (s: Ship) => s.crew / s.spec.crew;
 
@@ -136,11 +147,11 @@ export function rigFrac(s: Ship): number {
 }
 
 export const gunsAlive = (s: Ship) =>
-  (s.guns[1].filter((g) => g.alive).length + s.guns[-1].filter((g) => g.alive).length) / (s.spec.gunsPerSide * 2);
+  (s.guns[1].filter((g) => g.alive).length + s.guns[-1].filter((g) => g.alive).length) / (s.guns[1].length * 2);
 
 export function loadedFrac(s: Ship, side: Side): number {
   const guns = s.guns[side];
-  return guns.filter((g) => g.alive && g.timer <= 0 && g.fuse === null).length / guns.length;
+  return guns.filter((g) => canFire(s, side, g)).length / guns.length;
 }
 
 /** How much punishment the crew has taken; they strike at `stubbornness`. */
@@ -157,9 +168,14 @@ export const resolve = (s: Ship) => clamp(1 - pressure(s) / s.stubbornness, 0, 1
 /** Signed angle from the bow to where the wind is coming from. Positive = wind over the starboard side. */
 export const windAngle = (heading: number, wind: Wind) => wrap(wind.from - heading);
 
+/** How near the wind this ship can point before her sails stop drawing. */
+export const noGo = (spec: ShipSpec) => TUNING.sailing.noGo - spec.weatherly * DEG;
+
 /** The speed a heading will eventually give. Shared with the AI's look-ahead. */
 export function targetSpeed(s: Ship, heading: number, sail: number, wind: Wind): number {
-  const off = Math.abs(windAngle(heading, wind)) / DEG;
+  let off = Math.abs(windAngle(heading, wind)) / DEG;
+  // A more weatherly rig gets the same drive at a finer angle.
+  if (off < 90) off = 90 - ((90 - off) * (90 - TUNING.sailing.noGo / DEG)) / (90 - noGo(s.spec) / DEG);
   const drive = curve(TUNING.sailing.polar, off);
   const drag = (1 - 0.45 * s.flood) * (s.status === 'fighting' ? 1 : 0.4);
   return s.spec.maxSpeed * drive * Math.pow(sail, 0.6) * rigFrac(s) * (0.6 + 0.4 * wind.strength) * drag;
@@ -173,11 +189,14 @@ export function turnAuthority(s: Ship, speed: number): number {
   return s.spec.turnRate * bite * rudder * heavy;
 }
 
-export const speedTau = (speed: number, target: number) =>
-  target > speed ? TUNING.sailing.accelTau : TUNING.sailing.decelTau;
+/** Heavy hulls are slow to gather way and slower to lose it, which is what carries them through a tack. */
+export const speedTau = (s: Ship, speed: number, target: number) =>
+  target > speed
+    ? TUNING.sailing.accelTau * Math.pow(s.spec.length / 48, 0.6)
+    : TUNING.sailing.decelTau * Math.pow(Math.max(1, s.spec.length / 48), 2);
 
 export const inIrons = (s: Ship, wind: Wind) =>
-  Math.abs(windAngle(s.heading, wind)) < TUNING.sailing.noGo && s.speed < s.spec.maxSpeed * 0.16 && s.sail > 0.1;
+  Math.abs(windAngle(s.heading, wind)) < noGo(s.spec) && s.speed < s.spec.maxSpeed * 0.16 && s.sail > 0.1;
 
 export function sailShip(s: Ship, wind: Wind, dt: number) {
   const T = TUNING.sailing;
@@ -189,13 +208,13 @@ export function sailShip(s: Ship, wind: Wind, dt: number) {
   s.rudder = approach(s.rudder, helm, T.rudderRate * dt);
 
   const target = targetSpeed(s, s.heading, s.sail, wind);
-  s.speed += ((target - s.speed) / speedTau(s.speed, target)) * dt;
+  s.speed += ((target - s.speed) / speedTau(s, s.speed, target)) * dt;
 
   // The helmsman reverses the wheel when making sternway, so helm always means "turn this way".
   let yaw = s.rudder * turnAuthority(s, s.speed);
   // Pointing too near the wind, the headsails push the bow off to whichever side it already leans.
   const off = windAngle(s.heading, wind);
-  if (Math.abs(off) < T.noGo) {
+  if (Math.abs(off) < noGo(s.spec)) {
     const foreRig = s.masts[0].standing ? s.masts[0].sail : 0;
     yaw -= Math.sign(off) * 0.02 * s.sail * foreRig * wind.strength;
   }

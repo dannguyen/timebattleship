@@ -62,6 +62,10 @@ export function strikeShip(ship: Ship, shot: Shot, dt: number, rng: Rng): HitRes
   return null;
 }
 
+/** How far the shooter's century outclasses the target's. */
+const eraEdge = (ship: Ship, shot: Shot) =>
+  Math.pow(D.eraEdge, Math.floor(shot.year / 100) - Math.floor(ship.spec.year / 100));
+
 const result = (kind: HitKind, stops = true): HitResult => ({
   kind,
   casualties: 0,
@@ -85,9 +89,13 @@ function hitHull(ship: Ship, shot: Shot, entry: Local, dir: Local, rng: Rng): Hi
   const spec = ship.spec;
   const stern = entry.f < -spec.length * 0.46 && dir.f > 0.45;
   const bow = entry.f > spec.length * 0.36 && dir.f < -0.6;
-  const wall = (stern ? 0.1 : bow ? 0.34 : 0.4) * (stern ? 1 : spec.toughness);
-  const punch = shot.ammo === 'round' ? 1 : shot.ammo === 'chain' ? 0.5 : 0.12;
-  let energy = punch * clamp(1.1 - shot.travelled / 620, 0.2, 1);
+  // Everything is scaled against an 18-pounder.
+  const heft = shot.weight / 18;
+  const edge = eraEdge(ship, shot);
+  const wall = (1 / (Math.pow(heft, 0.4) * edge)) * (stern ? 0.1 : bow ? 0.34 : 0.4) * (stern ? 1 : spec.toughness);
+  const kind = shot.ammo === 'round' ? 1 : shot.ammo === 'chain' ? 0.5 : 0.12;
+  const punch = kind * Math.pow(heft, 0.7) * edge;
+  let energy = kind * clamp(1.1 - shot.travelled / 620, 0.2, 1);
 
   // Side planking turns shot that arrives at a fine angle.
   const square = stern || bow ? 1 : Math.abs(dir.s);
@@ -98,7 +106,7 @@ function hitHull(ship: Ship, shot: Shot, entry: Local, dir: Local, rng: Rng): Hi
 
   const res = result(stern || bow ? 'rake' : 'hull');
   ship.hull = Math.max(0, ship.hull - (D.hullPerHit * (0.4 + 0.6 * energy) * punch) / spec.toughness);
-  if (entry.y < 1.7 && shot.ammo === 'round') ship.leak += (D.leakPerHit * rng.range(0.5, 1.5)) / spec.toughness;
+  if (entry.y < 1.7 && shot.ammo === 'round') ship.leak += (D.leakPerHit * heft * edge * rng.range(0.5, 1.5)) / spec.toughness;
   if (entry.f < -spec.length * 0.44 && entry.y < 3.2 && shot.ammo !== 'grape' && rng.chance(0.4)) {
     const before = ship.rudderHp;
     ship.rudderHp = Math.max(0, ship.rudderHp - 0.3);
@@ -106,7 +114,9 @@ function hitHull(ship: Ship, shot: Shot, entry: Local, dir: Local, rng: Rng): Hi
   }
 
   energy -= wall / Math.max(0.35, square);
-  const density = (D.casualtiesPerMetre * ship.crew) / 260;
+  // A big crew is spread over more decks, and one ball only crosses one of them.
+  const tiers = spec.decks.filter((d) => d.y < spec.deckHeight).length;
+  const density = ((D.casualtiesPerMetre * ship.crew) / 260 / Math.sqrt(tiers)) * Math.pow(heft, 0.3) * edge;
   let men = 0;
   const p = { s: entry.s, f: entry.f };
   while (energy > 0) {
@@ -117,7 +127,7 @@ function hitHull(ship: Ship, shot: Shot, entry: Local, dir: Local, rng: Rng): Hi
     for (const side of SIDES) {
       if (Math.abs(p.s - side * (spec.beam / 2 - 1.6)) > 1.4) continue;
       for (const g of ship.guns[side]) {
-        if (g.alive && Math.abs(g.f - p.f) < 0.9 && rng.chance((D.gunKill * energy) / spec.toughness)) {
+        if (g.alive && Math.abs(g.y - entry.y) < 1.5 && Math.abs(g.f - p.f) < 0.9 && rng.chance((D.gunKill * edge * energy) / spec.toughness)) {
           g.alive = false;
           res.gunsLost++;
           men += 1;
@@ -132,7 +142,8 @@ function hitHull(ship: Ship, shot: Shot, entry: Local, dir: Local, rng: Rng): Hi
 
 function hitDeck(ship: Ship, shot: Shot, rng: Rng): HitResult | null {
   const grape = shot.ammo === 'grape';
-  if (!rng.chance(grape ? 0.4 : 0.06)) return null;
+  const edge = eraEdge(ship, shot);
+  if (!rng.chance(grape ? 0.4 * edge : 0.06)) return null;
   const res = result('deck', grape);
   res.casualties = kill(ship, grape ? (rng.chance(0.4 * (0.3 + 0.7 * (ship.crew / ship.spec.crew))) ? 1 : 0) : 1);
   return res;
@@ -140,6 +151,7 @@ function hitDeck(ship: Ship, shot: Shot, rng: Rng): HitResult | null {
 
 function hitRig(ship: Ship, shot: Shot, p: Local, step: number, rng: Rng): HitResult | null {
   const chain = shot.ammo === 'chain';
+  const edge = eraEdge(ship, shot);
   for (let i = 0; i < ship.masts.length; i++) {
     const mast = ship.masts[i];
     const spec = ship.spec.masts[i];
@@ -149,7 +161,7 @@ function hitRig(ship: Ship, shot: Shot, p: Local, step: number, rng: Rng): HitRe
     if (near < (chain ? 1.5 : 0.7) && Math.abs(p.s) < (chain ? 1.5 : 0.7)) {
       if (rng.chance(0.55)) {
         const res = result('rig');
-        mast.hp -= (shot.ammo === 'grape' ? 0.005 : chain ? 0.26 : 0.2) / ship.spec.toughness;
+        mast.hp -= (edge * (shot.ammo === 'grape' ? 0.005 : chain ? 0.26 : 0.2 * Math.pow(shot.weight / 18, 0.5))) / ship.spec.toughness;
         if (mast.hp <= 0) res.mastLost = dropMast(ship, i);
         return res;
       }
@@ -159,9 +171,9 @@ function hitRig(ship: Ship, shot: Shot, p: Local, step: number, rng: Rng): HitRe
     if (near < 3.5 && Math.abs(p.s) < sailHalf && rng.chance(step * (chain ? 0.2 : 0.05))) {
       const res = result('rig', chain);
       const spread = 0.35 + 0.65 * ship.sail;
-      mast.sail = Math.max(0, mast.sail - ((chain ? 0.065 : 0.01) * AMMO[shot.ammo].pellets ** -0.5 * spread) / ship.spec.toughness);
+      mast.sail = Math.max(0, mast.sail - ((chain ? 0.065 : 0.01) * AMMO[shot.ammo].pellets ** -0.5 * spread * edge) / ship.spec.toughness);
       if (chain) {
-        mast.hp -= 0.055 / ship.spec.toughness;
+        mast.hp -= (0.055 * edge) / ship.spec.toughness;
         if (mast.hp <= 0) res.mastLost = dropMast(ship, i);
       }
       return res;

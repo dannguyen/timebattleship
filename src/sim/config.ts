@@ -50,11 +50,13 @@ export const TUNING = {
     /** A rolling broadside is laid gun by gun, so each gun shoots straighter. */
     rollingAccuracy: 0.68,
     rollingInterval: 0.2,
-    fullSpread: 0.28,
     /** 0 = guns fire parallel, 1 = all guns converge on the aim point. */
     convergence: 0.35,
     /** Changing shot means drawing the charge: this share of a reload. */
     swapCost: 0.3,
+    /** Lowest tier of a multi-decker: lee ports must shut past this heel. */
+    lowPortHeight: 2.6,
+    portShutHeel: 6.5 * DEG,
   },
 
   damage: {
@@ -66,6 +68,12 @@ export const TUNING = {
     rudderRepair: 0.008,
     casualtiesPerMetre: 0.088,
     gunKill: 0.08,
+    /**
+     * Deliberately unfair: each century a gun is ahead of its target multiplies the
+     * harm it does by this, and each century behind divides it. Newer ships should
+     * tear through older ones. 1 turns it off.
+     */
+    eraEdge: 1.7,
   },
 
   /** Ships further apart than this lose contact and the action ends. */

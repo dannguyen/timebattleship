@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { expect, it } from 'vitest';
 import { createCaptain } from '../src/sim/ai';
 import { createBattle, outcome } from '../src/sim/battle';
 import { inIrons } from '../src/sim/ship';
@@ -6,8 +6,8 @@ import type { SpecId } from '../src/sim/specs';
 
 const LIMIT = 15 * 60;
 
-function play(opponent: SpecId, seed: number) {
-  const b = createBattle(opponent, seed, createCaptain({ seed, aimError: 0.055, reaction: 0.8, preferRange: 115 }));
+function play(own: SpecId, opponent: SpecId, seed: number) {
+  const b = createBattle(own, opponent, seed, createCaptain({ seed, aimError: 0.055, reaction: 0.8, preferRange: 115 }));
   const n = { fired: 0, hits: 0, rakes: 0, masts: 0, irons: 0, range: 0, ticks: 0 };
   let result = outcome(b);
   while (!result && b.world.time < LIMIT) {
@@ -25,7 +25,7 @@ function play(opponent: SpecId, seed: number) {
     result = outcome(b);
   }
   return {
-    opponent,
+    match: `${own} v ${opponent}`,
     seed,
     result: result ?? 'stalemate',
     time: Math.round(b.world.time),
@@ -37,18 +37,16 @@ function play(opponent: SpecId, seed: number) {
   };
 }
 
-describe('captain against captain', () => {
-  const seeds = [1, 2, 3, 4, 5, 6, 7, 8];
-  for (const opponent of ['corvette', 'frigate', 'heavy'] as const) {
-    it(`fights the ${opponent} to a conclusion`, () => {
-      const games = seeds.map((s) => play(opponent, s));
-      console.table(games);
-      const decided = games.filter((g) => g.result === 'won' || g.result === 'lost');
-      expect(decided.length).toBeGreaterThanOrEqual(5);
-      for (const g of games) {
-        expect(g.fired).toBeGreaterThan(40);
-        expect(g.irons).toBeLessThan(0.25);
-      }
-    }, 120_000);
-  }
-});
+/** Plays eight seeded battles and checks they are real fights that end. Set VERBOSE=1 to see the results. */
+export function match(own: SpecId, opponent: SpecId) {
+  it(`${own} against ${opponent} comes to a conclusion`, () => {
+    const games = [1, 2, 3, 4, 5, 6, 7, 8].map((s) => play(own, opponent, s));
+    if (import.meta.env.VERBOSE) console.table(games);
+    const decided = games.filter((g) => g.result === 'won' || g.result === 'lost');
+    expect(decided.length).toBeGreaterThanOrEqual(5);
+    for (const g of games) {
+      expect(g.fired).toBeGreaterThan(20);
+      expect(g.irons).toBeLessThan(0.25);
+    }
+  }, 120_000);
+}

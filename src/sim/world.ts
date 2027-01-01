@@ -5,7 +5,7 @@ import { Rng, forward, wrap } from './math';
 import { pressure, sailShip, workShip, type Ship, type Side, type Wind } from './ship';
 
 export type WorldEvent =
-  | { type: 'gun'; ship: Ship; side: Side; x: number; y: number; z: number; bearing: number; ammo: string }
+  | { type: 'gun'; ship: Ship; side: Side; x: number; y: number; z: number; bearing: number; gun: number }
   | { type: 'splash'; x: number; z: number; big: boolean }
   | { type: 'hit'; ship: Ship; by: number; x: number; y: number; z: number; result: HitResult }
   | { type: 'mast'; ship: Ship; index: number }
@@ -85,10 +85,10 @@ export class World {
       orderFire(ship, ship.cmd.fire.side, ship.cmd.fire.rolling, this.rng);
       ship.cmd.fire = null;
     }
-    serveGuns(ship, dt, this.rng, (shots, _gun, side, bearing) => {
+    serveGuns(ship, dt, this.rng, (shots, gun, side, bearing) => {
       this.shots.push(...shots);
       const { x, y, z } = shots[0];
-      this.events.push({ type: 'gun', ship, side, x, y, z, bearing, ammo: ship.ammo });
+      this.events.push({ type: 'gun', ship, side, x, y, z, bearing, gun: ship.guns[side].indexOf(gun) });
     });
   }
 

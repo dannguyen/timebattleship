@@ -1,12 +1,16 @@
 import { AMMO, TUNING, type AmmoId } from './config';
 import { bearing, clamp, forward, starboard, wrap, type Rng } from './math';
-import { SIDES, type Gun, type Ship, type Side } from './ship';
+import { SIDES, canFire, portsShut, type Gun, type Ship, type Side } from './ship';
 
 const G = TUNING.gunnery;
 
 export interface Shot {
   owner: number;
   ammo: AmmoId;
+  /** Weight of shot, in pounds. */
+  weight: number;
+  /** Year of the ship that fired it. */
+  year: number;
   x: number;
   y: number;
   z: number;
@@ -78,10 +82,13 @@ export function solve(s: Ship, side: Side, aim: { x: number; z: number }, ammo: 
 
 /** Starts the ordered guns' fuses. Returns how many will fire. */
 export function orderFire(s: Ship, side: Side, rolling: boolean, rng: Rng): number {
-  const ready = s.guns[side].filter((g) => g.alive && g.timer <= 0 && g.fuse === null);
-  ready.forEach((g, i) => {
+  const ready = s.guns[side].filter((g) => canFire(s, side, g));
+  const fired: number[] = [];
+  ready.forEach((g) => {
+    // Every deck ripples from forward at the same time.
+    const i = (fired[g.deck] = (fired[g.deck] ?? -1) + 1);
     g.rolling = rolling;
-    g.fuse = rolling ? i * G.rollingInterval + rng.range(0, 0.06) : rng.range(0, G.fullSpread);
+    g.fuse = rolling ? i * G.rollingInterval + rng.range(0, 0.2 + s.spec.ignition * 0.5) : rng.range(0, s.spec.ignition);
   });
   return ready.length;
 }
@@ -91,7 +98,7 @@ export function serveGuns(s: Ship, dt: number, rng: Rng, onFire: (shots: Shot[],
   for (const side of SIDES) {
     for (const g of s.guns[side]) {
       if (g.fuse === null) continue;
-      if (!g.alive) {
+      if (!g.alive || (g.deck === 0 && portsShut(s, side))) {
         g.fuse = null;
         continue;
       }
@@ -115,16 +122,22 @@ function discharge(s: Ship, side: Side, g: Gun, sol: Solution, rng: Rng): Shot[]
   const range = Math.max(40, sol.landing.range);
   const converge = -side * Math.atan((-g.f * G.convergence) / range);
   const skill = (g.rolling ? G.rollingAccuracy : 1) * a.spread * (1.3 - 0.3 * (s.crew / s.spec.crew));
+  // Each deck is laid for its own height.
+  const near = Math.min(range, 400);
+  const lay =
+    solveElevation(near, a.aimHeight - g.y, a.speed) - solveElevation(near, a.aimHeight - s.spec.gunHeight, a.speed);
   const shots: Shot[] = [];
   for (let i = 0; i < a.pellets; i++) {
-    const elev = sol.elevation + rng.gauss() * G.sigmaElevation * skill;
+    const elev = sol.elevation + (Math.abs(lay) < 0.3 ? lay : 0) + rng.gauss() * G.sigmaElevation * skill;
     const brg = sol.bearing + converge + rng.gauss() * G.sigmaBearing * skill;
     const v = a.speed * (1 + rng.gauss() * 0.008);
     shots.push({
       owner: s.id,
       ammo: s.ammo,
+      weight: g.shot,
+      year: s.spec.year,
       x,
-      y: s.spec.gunHeight,
+      y: g.y,
       z,
       vx: Math.sin(brg) * Math.cos(elev) * v,
       vy: Math.sin(elev) * v,

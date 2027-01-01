@@ -3,7 +3,7 @@ import { TUNING } from '../src/sim/config';
 import { strikeShip } from '../src/sim/damage';
 import { offBeam, rangeAt, sideOf, solve, solveElevation, type Shot } from '../src/sim/gunnery';
 import { DEG, Rng, bearing, forward, starboard, wrap } from '../src/sim/math';
-import { createShip, inIrons, windAngle, type Ship } from '../src/sim/ship';
+import { createShip, inIrons, loadedFrac, portsShut, windAngle, type Ship } from '../src/sim/ship';
 import { SPECS } from '../src/sim/specs';
 import { World } from '../src/sim/world';
 
@@ -139,8 +139,8 @@ describe('damage', () => {
       const s = ship(0);
       const shot: Shot =
         from === 'side'
-          ? { owner: 9, ammo: 'round', x: -5.5, y: 3, z: rng.range(-12, 12), vx: 130, vy: 0, vz: 0, travelled: 100, dead: false }
-          : { owner: 9, ammo: 'round', x: rng.range(-3, 3), y: 3, z: 23.5, vx: 0, vy: 0, vz: -130, travelled: 100, dead: false };
+          ? { owner: 9, ammo: 'round', weight: 18, year: 1805, x: -5.5, y: 3, z: rng.range(-12, 12), vx: 130, vy: 0, vz: 0, travelled: 100, dead: false }
+          : { owner: 9, ammo: 'round', weight: 18, year: 1805, x: rng.range(-3, 3), y: 3, z: 23.5, vx: 0, vy: 0, vz: -130, travelled: 100, dead: false };
       strikeShip(s, shot, 1 / 60, rng);
       dead += s.spec.crew - s.crew;
     }
@@ -173,5 +173,88 @@ describe('damage', () => {
     for (let i = 0; i < 60 * 30; i++) w.step();
     expect(w.events.some((e) => e.type === 'collide')).toBe(true);
     for (const s of [a, b]) expect(Number.isFinite(s.x + s.z + s.heading + s.speed)).toBe(true);
+  });
+});
+
+describe('the fleet', () => {
+  const north = { from: 0, strength: 1 };
+  const make = (id: keyof typeof SPECS, heading: number) => createShip(1, 1, id, SPECS[id], { x: 0, z: 0, heading }, new Rng(1));
+  const closeHauled = (id: keyof typeof SPECS, off: number) => {
+    const s = make(id, off * DEG);
+    s.cmd.sail = 3;
+    sail(s, 60, north, () => (s.cmd.helm = Math.max(-1, Math.min(1, wrap(off * DEG - s.heading) * 4))));
+    return s.speed;
+  };
+
+  it('carries the guns each rate claims', () => {
+    for (const s of Object.values(SPECS)) {
+      const perSide = s.decks.reduce((n, d) => n + d.guns, 0);
+      expect(s.rate).toContain(`${perSide * 2}-gun`);
+    }
+  });
+  for (const id of Object.keys(SPECS) as (keyof typeof SPECS)[]) {
+    it(`lets the ${id} tack from a run-up`, () => {
+      const s = make(id, 75 * DEG);
+      s.cmd.sail = 3;
+      sail(s, 45, north, () => (s.cmd.helm = Math.max(-1, Math.min(1, wrap(75 * DEG - s.heading) * 4))));
+      let t = 0;
+      let across = 0;
+      s.cmd.helm = -1;
+      sail(s, 90, north, () => {
+        t += 1 / 60;
+        if (!across && wrap(s.heading) < -62 * DEG) across = t;
+      });
+      expect(across).toBeGreaterThan(0);
+      // The three-decker gets round, but only just.
+      expect(across).toBeLessThan(id === 'threedecker' ? 75 : 45);
+    });
+  }
+  it('lets a xebec sail closer to the wind than a square-rigger', () => {
+    expect(closeHauled('xebec', 52)).toBeGreaterThan(3);
+    expect(closeHauled('frigate', 52)).toBeLessThan(1.5);
+  });
+  it('shuts a three-decker’s lower lee ports under full sail, and opens them again', () => {
+    const s = make('threedecker', 90 * DEG); // wind over the port side, so starboard is the lee
+    const hold = () => (s.cmd.helm = Math.max(-1, Math.min(1, wrap(90 * DEG - s.heading) * 4)));
+    s.cmd.sail = 3;
+    sail(s, 40, north, hold);
+    expect(portsShut(s, 1)).toBe(true);
+    expect(portsShut(s, -1)).toBe(false);
+    expect(loadedFrac(s, 1)).toBeCloseTo(35 / 50);
+    s.cmd.sail = 1;
+    sail(s, 20, north, hold);
+    expect(loadedFrac(s, 1)).toBe(1);
+  });
+  it('fires a slow-match broadside more raggedly than one with gunlocks', () => {
+    const spread = (id: keyof typeof SPECS) => {
+      const s = make(id, 90 * DEG);
+      const w = new World(3);
+      w.setWind(north);
+      w.add(s);
+      s.cmd.aim = { x: 0, z: 100 };
+      s.cmd.fire = { side: 1, rolling: false };
+      const times: number[] = [];
+      for (let i = 0; i < 120; i++) {
+        w.step();
+        for (const e of w.events) if (e.type === 'gun') times.push(w.time);
+        w.events = [];
+      }
+      return Math.max(...times) - Math.min(...times);
+    };
+    expect(spread('frigate32')).toBeGreaterThan(spread('frigate') * 2);
+  });
+  it('lets a newer gun do far more harm than an older one to the same target', () => {
+    const harm = (year: number, target: keyof typeof SPECS) => {
+      const rng = new Rng(4);
+      let n = 0;
+      for (let i = 0; i < 200; i++) {
+        const s = make(target, 0);
+        strikeShip(s, { owner: 9, ammo: 'round', weight: 18, year, x: -4.6, y: 3, z: rng.range(-9, 9), vx: 130, vy: 0, vz: 0, travelled: 100, dead: false }, 1 / 60, rng);
+        n += 1 - s.hull;
+      }
+      return n;
+    };
+    expect(harm(1805, 'frigate32')).toBeGreaterThan(harm(1757, 'frigate32') * 1.5);
+    expect(harm(1757, 'frigate')).toBeLessThan(harm(1805, 'frigate') * 0.7);
   });
 });

@@ -158,6 +158,9 @@ body:not([data-mode='battle']) #hud {
 .gun[data-s='loading'] {
   fill: var(--ochre);
 }
+.gun[data-s='shut'] {
+  fill: #2b8ca3;
+}
 .gun[data-s='lost'] {
   fill: #41272280;
   stroke: var(--wound);
@@ -300,7 +303,7 @@ body:not([data-mode='battle']) #hud {
 #menu {
   position: fixed;
   inset: 0 auto 0 0;
-  width: min(560px, 100vw);
+  width: min(620px, 100vw);
   padding: clamp(24px, 6vh, 64px) clamp(20px, 4vw, 52px);
   display: flex;
   flex-direction: column;
@@ -322,28 +325,65 @@ h1 {
   margin: 10px 0 22px;
   font-size: 18px;
 }
-#foes {
+#picker {
   display: grid;
-  gap: 8px;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
 }
-#foes button {
+#picker section {
+  min-width: 0;
+}
+#picker h2 {
+  margin: 0;
+  font-size: 19px;
+}
+#picker h3 {
+  margin: 8px 0 4px;
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--dim);
+}
+#picker button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  margin-bottom: 3px;
+  padding: 5px 10px;
   text-align: left;
-  padding: 12px 16px;
+  line-height: 1.2;
   background: rgb(243 234 212 / 0.1);
 }
-#foes button:hover,
-#foes button:focus-visible {
+#picker button:hover {
+  background: rgb(243 234 212 / 0.2);
+}
+#picker button[aria-pressed='true'] {
   background: var(--ochre);
   color: #1d1405;
 }
-#foes b {
-  font-size: 19px;
-  margin-right: 8px;
+#picker small {
+  font-size: 13px;
+  opacity: 0.75;
 }
-#foes em {
-  display: block;
-  font-style: normal;
-  opacity: 0.85;
+.about {
+  margin: 10px 0 0;
+  font-size: 14px;
+  min-height: 8.4em;
+}
+#fight {
+  position: sticky;
+  bottom: 0;
+  flex: none;
+  min-height: 50px;
+  margin-top: 12px;
+  font-size: 19px;
+  background: #b93a2a;
+  box-shadow: 0 0 0 6px rgb(8 30 36 / 0.9);
+}
+#fight:hover {
+  background: #cf4836;
 }
 dl {
   display: grid;
@@ -498,6 +538,9 @@ b small {
 .touching #ammo small {
   display: none;
 }
+.touching .plan {
+  height: 54px;
+}
 .touching #tools {
   position: absolute;
   top: calc(var(--t) + 86px);
@@ -614,7 +657,7 @@ b small {
     left: auto;
     right: var(--r);
     bottom: auto;
-    top: calc(var(--t) + 116px);
+    top: calc(var(--t) + 138px);
     width: 158px;
   }
   .touching #mine header {
@@ -624,7 +667,7 @@ b small {
     display: block;
   }
   .touching #log {
-    top: calc(var(--t) + 246px);
+    top: calc(var(--t) + 278px);
     width: 88vw;
   }
 }
