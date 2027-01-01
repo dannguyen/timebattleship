@@ -18,12 +18,30 @@ export interface DeckSpec {
   /** Foremost and aftmost gun, as fractions of length from midships. */
   from: number;
   to: number;
+  /** Fires explosive shell in place of solid round shot. */
+  shell?: boolean;
+  /** Mounted on the centreline, so the same guns serve whichever side is engaged. */
+  pivot?: boolean;
 }
+
+export interface SteamSpec {
+  /** Speed under steam alone. */
+  speed: number;
+  /** Paddle wheels: distance forward of midships, and radius. */
+  wheelF: number;
+  wheelR: number;
+  funnelF: number;
+}
+
+/** Technology tiers. Each step ahead multiplies the harm a ship does; see TUNING.damage.eraEdge. */
+export const ERAS = { 1: '18th century', 2: 'Early 19th century', 3: 'Perry’s Black Ships' } as const;
+export type Era = keyof typeof ERAS;
 
 export interface ShipSpec {
   id: string;
   rate: string;
   year: number;
+  era: Era;
   length: number;
   beam: number;
   deckHeight: number;
@@ -47,28 +65,44 @@ export interface ShipSpec {
   rig: 'square' | 'lateen';
   /** Older ships carry a lateen yard on the mizzen and a spritsail yard under the bowsprit. */
   oldRig: boolean;
+  /** No square sails on the mizzen. */
+  barque: boolean;
+  steam: SteamSpec | null;
+  /** Multiplies scatter: below 1 shoots straighter. */
+  scatter: number;
   masts: MastSpec[];
 }
 
-const masts = (length: number, height: number): MastSpec[] => [
+const masts = (length: number, height: number, main = -0.03, mizzen = -0.32): MastSpec[] => [
   { name: 'foremast', f: length * 0.3, height: height * 0.92, drive: 0.34 },
-  { name: 'mainmast', f: -length * 0.03, height, drive: 0.42 },
-  { name: 'mizzenmast', f: -length * 0.32, height: height * 0.78, drive: 0.24 },
+  { name: 'mainmast', f: length * main, height, drive: 0.42 },
+  { name: 'mizzenmast', f: length * mizzen, height: height * 0.78, drive: 0.24 },
 ];
 
 const row = (guns: number, y: number, shot: number, from = 0.31, to = -0.42): DeckSpec => ({ guns, y, shot, from, to });
 
-type Draft = Omit<ShipSpec, 'gunHeight' | 'masts' | 'rig' | 'oldRig' | 'weatherly'> & {
+type Draft = Omit<ShipSpec, 'gunHeight' | 'masts' | 'rig' | 'oldRig' | 'weatherly' | 'barque' | 'steam' | 'scatter' | 'era'> & {
   mastHeight: number;
   rig?: ShipSpec['rig'];
   oldRig?: boolean;
   weatherly?: number;
+  era?: Era;
+  barque?: boolean;
+  steam?: SteamSpec;
+  scatter?: number;
 };
 
 function ship({ mastHeight, ...d }: Draft): ShipSpec {
   const guns = d.decks.reduce((n, k) => n + k.guns, 0);
   const gunHeight = d.decks.reduce((n, k) => n + k.guns * k.y, 0) / guns;
-  return { rig: 'square', oldRig: false, weatherly: 0, ...d, gunHeight, masts: masts(d.length, mastHeight) };
+  return {
+    rig: 'square', oldRig: false, weatherly: 0, barque: false, steam: null, scatter: 1,
+    era: d.year < 1800 ? 1 : 2,
+    ...d,
+    gunHeight,
+    // Steamers leave room amidships for the engines and funnel.
+    masts: d.steam ? masts(d.length, mastHeight, -0.17, -0.36) : masts(d.length, mastHeight),
+  };
 }
 
 /*
@@ -126,12 +160,42 @@ export const SPECS = {
     crew: 380, maxSpeed: 11.5, turnRate: 0.125, reload: 27, ignition: 0.28, toughness: 1.2,
     mastHeight: 52,
   }),
+  /*
+   * Commodore Perry's squadron of 1853. Hulls, crews, speeds and gun counts are from
+   * his journal and the US Navy histories. Susquehanna's nine guns are recorded but
+   * not their types, so six 8-inch and three 10-inch is an assumption.
+   */
+  mississippi: ship({
+    id: 'mississippi', rate: '10-gun paddle frigate', year: 1841, era: 3, length: 70, beam: 12.2, deckHeight: 5.8,
+    decks: [{ ...row(4, 3.6, 51, 0.26, -0.3), shell: true }, { ...row(2, 7.4, 103, 0.37, -0.28), shell: true, pivot: true }],
+    crew: 268, maxSpeed: 8.5, turnRate: 0.115, reload: 24, ignition: 0.15, toughness: 1.35, scatter: 0.75,
+    barque: true, mastHeight: 46, steam: { speed: 8, wheelF: 4, wheelR: 4.6, funnelF: -4.5 },
+  }),
+  saratoga: ship({
+    id: 'saratoga', rate: '22-gun sloop-of-war', year: 1843, era: 3, length: 44.6, beam: 10.7, deckHeight: 5.4,
+    decks: [row(9, 3.4, 32, 0.29, -0.37), { ...row(2, 3.4, 51, 0.38, -0.45), shell: true }],
+    crew: 210, maxSpeed: 12.4, turnRate: 0.155, reload: 21, ignition: 0.15, toughness: 1.05, scatter: 0.8,
+    weatherly: 2, mastHeight: 44,
+  }),
+  susquehanna: ship({
+    id: 'susquehanna', rate: '9-gun paddle frigate', year: 1850, era: 3, length: 78, beam: 13.7, deckHeight: 6.2,
+    decks: [{ ...row(3, 3.9, 51, 0.24, -0.28), shell: true }, { ...row(3, 7.9, 103, 0.38, -0.44), shell: true, pivot: true }],
+    crew: 300, maxSpeed: 9, turnRate: 0.11, reload: 23, ignition: 0.15, toughness: 1.5, scatter: 0.7,
+    barque: true, mastHeight: 50, steam: { speed: 10, wheelF: 4.5, wheelR: 5, funnelF: -5 },
+  }),
 } satisfies Record<string, ShipSpec>;
 
 export type SpecId = keyof typeof SPECS;
 
+/** Guns aboard, counting centreline pivots once. */
+export const gunCount = (s: ShipSpec) => s.decks.reduce((n, d) => n + d.guns * (d.pivot ? 1 : 2), 0);
+export const firesShell = (s: ShipSpec) => s.decks.some((d) => d.shell);
+
 /** Weight of metal thrown by one side, in pounds. */
 export const broadsideWeight = (s: ShipSpec) => s.decks.reduce((n, d) => n + d.guns * d.shot, 0);
+
+/** Covered gun decks at different heights. */
+export const tierCount = (s: ShipSpec) => Math.max(1, new Set(s.decks.filter((d) => d.y < s.deckHeight).map((d) => d.y)).size);
 
 /** Half-width of the hull at a distance f forward of midships. Shared by hit tests and the 3D model. */
 export function halfWidth(spec: ShipSpec, f: number): number {

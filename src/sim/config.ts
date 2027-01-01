@@ -69,11 +69,38 @@ export const TUNING = {
     casualtiesPerMetre: 0.088,
     gunKill: 0.08,
     /**
-     * Deliberately unfair: each century a gun is ahead of its target multiplies the
-     * harm it does by this, and each century behind divides it. Newer ships should
-     * tear through older ones. 1 turns it off.
+     * Deliberately unfair: each era a gun is ahead of its target multiplies the harm
+     * it does by this, and each era behind divides it. Newer ships should tear
+     * through older ones. 1 turns it off.
      */
     eraEdge: 1.7,
+  },
+
+  /** Under steam the sail orders become engine orders; canvas is only set on the last. */
+  steam: {
+    engine: [0, 0.5, 1, 1] as const,
+    canvas: [0, 0, 0, 1] as const,
+    levelNames: ['Engines stopped', 'Half ahead', 'Full steam', 'Steam and sail'] as const,
+    response: 0.16,
+    /** Turn a lost wheel puts on the ship, towards the dead side. */
+    pull: 0.022,
+    wheelHit: 0.16,
+  },
+
+  shell: {
+    hull: 2.2,
+    casualties: 5,
+    blastRadius: 5,
+    gunKill: 0.3,
+    fire: 0.075,
+  },
+
+  /** Fire grows on its own and is beaten down by the crew; past the tipping point it wins. */
+  fire: {
+    growth: 0.034,
+    fight: 0.02,
+    hull: 0.0035,
+    casualties: 0.9,
   },
 
   /** Ships further apart than this lose contact and the action ends. */

@@ -1,7 +1,7 @@
 import { AMMO, TUNING, type AmmoId } from '../sim/config';
 import { clamp, wrap } from '../sim/math';
-import { inIrons, noGo, portsShut, resolve, type Ship, type Side, type Wind } from '../sim/ship';
-import { halfWidth } from '../sim/specs';
+import { inIrons, noGo, portsShut, resolve, steamPower, underSteam, type Ship, type Side, type Wind } from '../sim/ship';
+import { firesShell, halfWidth } from '../sim/specs';
 
 const $ = <T extends Element = HTMLElement>(sel: string) => document.querySelector(sel) as unknown as T;
 const NS = 'http://www.w3.org/2000/svg';
@@ -21,6 +21,7 @@ class DeckPlan {
   private hull: SVGElement;
   private water: SVGElement;
   private rudder: SVGElement;
+  private wheels: [Side, SVGElement][] = [];
 
   constructor(
     host: Element,
@@ -51,6 +52,14 @@ class DeckPlan {
         this.guns[side].push(
           svg('rect', { x: -g.f - 0.55, y: gunY(side, g.f, g.deck), width: 1.1, height: tall, class: 'gun' }, root),
         );
+    if (s.steam) {
+      const { wheelF, wheelR, funnelF } = s.steam;
+      for (const side of [-1, 1] as const) {
+        const y = halfWidth(s, wheelF) * side;
+        this.wheels.push([side, svg('rect', { x: -wheelF - wheelR, width: wheelR * 2, y: side > 0 ? y - 0.4 : y - 2.4, height: 2.8, rx: 0.6, class: 'wheel' }, root)]);
+      }
+      svg('circle', { cx: -funnelF, cy: 0, r: 1.5, class: 'funnel' }, root);
+    }
     for (const m of s.masts) this.masts.push(svg('circle', { cx: -m.f, cy: 0, r: 1.7, class: 'mast' }, root));
     this.rudder = svg('rect', { x: L / 2, y: -0.45, width: 3, height: 0.9, class: 'rudder' }, root);
   }
@@ -65,6 +74,7 @@ class DeckPlan {
         e.style.opacity = state === 'loading' ? String(0.25 + 0.5 * clamp(1 - g.timer / s.spec.reload, 0, 1)) : '1';
       });
     s.masts.forEach((m, i) => (this.masts[i].dataset.s = !m.standing ? 'lost' : m.hp < 0.45 || m.sail < 0.5 ? 'hurt' : 'ok'));
+    for (const [side, e] of this.wheels) e.dataset.s = s.wheels[side] <= 0 ? 'lost' : s.wheels[side] < 0.6 ? 'hurt' : 'ok';
     this.hull.style.fill = `color-mix(in oklab, var(--wound) ${Math.round((1 - s.hull) * 100)}%, var(--timber))`;
     const h = s.spec.beam * s.flood;
     this.water.setAttribute('y', String(s.spec.beam / 2 - h));
@@ -104,6 +114,10 @@ export class Hud {
     this.theirs = new DeckPlan($('#foe-plan'), enemy);
     const a = noGo(player.spec);
     this.rose.wedge.setAttribute('d', `M0 0L${-Math.sin(a) * 45} ${-Math.cos(a) * 45}A45 45 0 0 1 ${Math.sin(a) * 45} ${-Math.cos(a) * 45}Z`);
+    const shell = firesShell(player.spec);
+    const all = player.spec.decks.every((d) => d.shell);
+    $('#ammo button[data-ammo=round] b').innerHTML = shell ? (all ? 'Shell' : 'Shell<small> and shot</small>') : 'Round<small> shot</small>';
+    $('#ammo button[data-ammo=round] span').textContent = shell ? 'Bursts inside, starts fires' : AMMO.round.use;
     $('#my-name').textContent = player.name;
     $('#foe-name').textContent = enemy.name;
     $('#foe-rate').textContent = enemy.spec.rate;
@@ -132,14 +146,16 @@ export class Hud {
     const irons = inIrons(player, wind);
     const off = Math.abs(deg(wrap(wind.from - player.heading)));
     const tight = deg(noGo(player.spec));
-    $('#point').textContent = irons ? 'In irons' : off < tight ? 'Too near the wind' : off < Math.min(78, tight + 22) ? 'Close-hauled' : off < 105 ? 'Beam reach' : off < 155 ? 'Broad reach' : 'Running';
-    $('#point').classList.toggle('alarm', off < tight);
+    const steaming = underSteam(player);
+    (this.rose.wedge as SVGElement).style.display = steaming ? 'none' : '';
+    $('#point').textContent = steaming ? (player.sail > 0.3 ? 'Steam and sail' : 'Under steam') : irons ? 'In irons' : off < tight ? 'Too near the wind' : off < Math.min(78, tight + 22) ? 'Close-hauled' : off < 105 ? 'Beam reach' : off < 155 ? 'Broad reach' : 'Running';
+    $('#point').classList.toggle('alarm', !steaming && off < tight);
     $('#speed').textContent = `${player.speed < 0 ? '−' : ''}${Math.abs(player.speed).toFixed(1)} kn`;
 
     document.querySelectorAll<HTMLElement>('#sails i').forEach((e, i) => {
       e.classList.toggle('on', i < player.cmd.sail);
     });
-    $('#sail-name').textContent = TUNING.sailing.levelNames[player.cmd.sail];
+    $('#sail-name').textContent = (steamPower(player) > 0.3 ? TUNING.steam : TUNING.sailing).levelNames[player.cmd.sail];
     document.querySelectorAll<HTMLElement>('#ammo button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.ammo === player.cmd.ammo)));
 
     for (const [id, s] of [
@@ -148,7 +164,8 @@ export class Hud {
     ] as const) {
       const r = resolve(s);
       $(`#${id}-resolve`).style.width = `${r * 100}%`;
-      $(`#${id}-crew`).textContent = `${s.crew} of ${s.spec.crew} hands`;
+      $(`#${id}-crew`).textContent = s.fire > 0.08 ? `${s.crew} hands, on fire!` : `${s.crew}/${s.spec.crew} hands`;
+      $(`#${id}-crew`).classList.toggle('alarm', s.fire > 0.08);
     }
     $('#foe-range').textContent = `${Math.round(Math.hypot(enemy.x - player.x, enemy.z - player.z))} m`;
   }

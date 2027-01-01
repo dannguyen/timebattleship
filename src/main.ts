@@ -4,7 +4,7 @@ import { TUNING, type AmmoId } from './sim/config';
 import { sideOf, solve } from './sim/gunnery';
 import { clamp } from './sim/math';
 import { loadedFrac, portsShut, pressure, type Ship } from './sim/ship';
-import { SPECS, broadsideWeight, type SpecId } from './sim/specs';
+import { ERAS, SPECS, broadsideWeight, type SpecId } from './sim/specs';
 import type { WorldEvent } from './sim/world';
 import { Sound } from './view/audio';
 import { Hud } from './view/hud';
@@ -25,8 +25,8 @@ setTouch(matchMedia('(pointer: coarse)').matches);
 type Mode = 'menu' | 'battle' | 'over';
 let mode: Mode = 'menu';
 let battle: Battle;
-let own: SpecId = 'heavy';
-let foe: SpecId = 'seventyfour';
+let own: SpecId = 'susquehanna';
+let foe: SpecId = 'threedecker';
 let paused = false;
 let ended = 0;
 const keys = new Set<string>();
@@ -101,11 +101,11 @@ function drawPicker() {
 }
 for (const list of ['#own', '#foes']) {
   const host = $(`${list} .ships`);
-  for (const [label, from, to] of [['18th century', 1700, 1800], ['19th century', 1800, 1900]] as const) {
+  for (const [era, label] of Object.entries(ERAS).reverse()) {
     const h = document.createElement('h3');
     h.textContent = label;
     host.append(h);
-    for (const e of FLEET.filter((x) => SPECS[x.id].year >= from && SPECS[x.id].year < to)) {
+    for (const e of FLEET.filter((x) => SPECS[x.id].era === Number(era))) {
       const b = document.createElement('button');
       b.dataset.id = e.id;
       b.innerHTML = `${SPECS[e.id].rate}<small>${SPECS[e.id].year}</small>`;
@@ -259,6 +259,9 @@ function report(events: WorldEvent[]) {
       else hud.say(`Her ${m} is down!`, 'good');
     }
     if (e.type === 'rudder') mine(e.ship) ? hud.say('Our rudder’s shot away! Rigging tackles.', 'bad') : hud.say('Her rudder is gone!', 'good');
+    if (e.type === 'wheel') mine(e.ship) ? hud.say('A paddle wheel’s smashed! She’s pulling to that side.', 'bad') : hud.say('One of her wheels is smashed!', 'good');
+    if (e.type === 'ablaze') mine(e.ship) ? hud.say('We’re on fire! All hands to the pumps.', 'bad') : hud.say('She’s on fire!', 'good');
+    if (e.type === 'explode') mine(e.ship) ? hud.say('The magazine!', 'bad') : hud.say('Her magazine’s gone up!', 'good');
     if (e.type === 'collide' && e.force > 2) hud.say('We’ve run aboard each other!', 'bad');
     if (e.type === 'struck') mine(e.ship) ? hud.say('Our colours are down.', 'bad') : hud.say('She’s struck!', 'good');
     if (e.type === 'sinking') mine(e.ship) ? hud.say('She’s going down under us!', 'bad') : hud.say(`The ${enemy.name} is sinking!`, 'good');
@@ -287,7 +290,7 @@ function finish(o: Outcome) {
   const bill = `${mins} ${mins === 1 ? 'minute' : 'minutes'} of action. We lost ${lost} hands, the ${enemy.name} ${enemy.spec.crew - enemy.crew}.`;
   const [title, text] =
     o === 'won'
-      ? [enemy.status === 'struck' ? 'She strikes her colours' : 'The enemy founders', bill]
+      ? [enemy.blownUp ? 'She blows up' : enemy.status === 'struck' ? 'She strikes her colours' : 'The enemy founders', bill]
       : o === 'lost'
         ? [player.status === 'struck' ? 'You have struck' : `The ${player.name} is lost`, bill]
         : pressure(enemy) > pressure(player) + 0.1

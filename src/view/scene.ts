@@ -3,21 +3,27 @@ import { AMMO, TUNING, type AmmoId } from '../sim/config';
 import type { Solution } from '../sim/gunnery';
 import { clamp, forward, starboard } from '../sim/math';
 import { maxRange, type Ship, type Side } from '../sim/ship';
+import type { Era } from '../sim/specs';
 import type { World, WorldEvent } from '../sim/world';
 import { Ocean } from './ocean';
 import { Particles } from './particles';
 import { ShipModel, type Livery } from './shipModel';
 import type { Sound } from './audio';
 
-/** By century, then by team. Ochre, varnish and painted upperworks give way to black with gun-deck stripes. */
-const LIVERIES: Record<'old' | 'new', Livery[]> = {
-  old: [
+/** By era, then by team. Ochre, varnish and painted upperworks give way to black with gun-deck stripes. */
+const LIVERIES: Record<Era, Livery[]> = {
+  1: [
     { hull: '#b98535', stripe: '#cf9c48', wale: '#1b1917', trim: '#24507c', sail: '#eee2c6', flag: ['#1e4f86', '#f4ead0'] },
     { hull: '#7d3f22', stripe: '#96502b', wale: '#1b1513', trim: '#b02c22', sail: '#d8c8a9', flag: ['#b3271e', '#f0c542'] },
   ],
-  new: [
+  2: [
   { hull: '#1d1f24', wale: '#1d1f24', stripe: '#d09a3e', trim: '#2f5d73', sail: '#f1e6cb', flag: ['#1e4f86', '#f4ead0'] },
   { hull: '#2a1b18', wale: '#2a1b18', stripe: '#a8362b', trim: '#e2d3b0', sail: '#dccdb0', flag: ['#b3271e', '#f0c542'] },
+  ],
+  // The Japanese called them the Black Ships.
+  3: [
+    { hull: '#131417', wale: '#131417', stripe: '#e4dcc8', trim: '#131417', sail: '#f4ecd8', flag: ['#1e4f86', '#f4ead0'] },
+    { hull: '#16110f', wale: '#16110f', stripe: '#cdbb98', trim: '#7d241c', sail: '#dccdb0', flag: ['#b3271e', '#f0c542'] },
   ],
 };
 
@@ -89,7 +95,7 @@ export class Scene {
     for (const p of [this.smoke, this.foam, this.spray, this.flash]) p.clear();
     this.ocean.reset();
     for (const ship of world.ships) {
-      const m = new ShipModel(ship, LIVERIES[ship.spec.year < 1800 ? 'old' : 'new'][ship.team % 2]);
+      const m = new ShipModel(ship, LIVERIES[ship.spec.era][ship.team % 2]);
       this.models.set(ship.id, m);
       this.scene.add(m.root);
     }
@@ -124,8 +130,17 @@ export class Scene {
         if (e.big) this.sound.splash(this.earshot(e.x, e.z));
       } else if (e.type === 'hit') {
         this.splinters(e.x, e.y, e.z, e.result.kind, world);
+        if (e.result.exploded) this.blast(e.x, e.y + 1, e.z, 1);
         if (e.result.kind !== 'rig' && e.result.kind !== 'deck') this.sound.hit(this.earshot(e.x, e.z));
         if (e.ship.id === playerId && e.result.kind !== 'deck') this.shake = Math.min(1, this.shake + 0.12);
+      } else if (e.type === 'explode') {
+        for (let i = 0; i < 7; i++) {
+          const q = (i / 6 - 0.5) * e.ship.spec.length * 0.8;
+          const f = forward(e.ship.heading);
+          this.blast(e.ship.x + f.x * q, 6 + Math.random() * 8, e.ship.z + f.z * q, 4);
+        }
+        this.sound.explosion(this.earshot(e.ship.x, e.ship.z));
+        this.shake = 1.4;
       } else if (e.type === 'mast' || e.type === 'collide') {
         const at = e.type === 'mast' ? e.ship : e;
         this.sound.timber(this.earshot(at.x, at.z));
@@ -159,6 +174,22 @@ export class Scene {
         alpha: 0.3 + r() * 0.16,
         color: [g, g * 0.97, g * 0.91],
         fadeIn: 0.03,
+      });
+    }
+  }
+
+  private blast(x: number, y: number, z: number, k: number) {
+    const r = Math.random;
+    this.flash.add({ x, y, z, life: 0.16 + 0.1 * k, size: 3 * k, grow: 5 * k, alpha: 1, color: [1, 0.66, 0.24] });
+    for (let i = 0; i < 6 + 5 * k; i++) {
+      const g = 0.12 + r() * 0.22;
+      this.smoke.add({
+        x, y, z, vx: (r() - 0.5) * 16 * k, vy: 2 + r() * 7 * k, vz: (r() - 0.5) * 16 * k, drag: 1.6, windage: 0.7,
+        life: 2.5 + r() * 3 * Math.sqrt(k), size: 1.3 * k, grow: 4 * k, alpha: 0.55, color: [g, g * 0.95, g * 0.9], fadeIn: 0.04,
+      });
+      this.spray.add({
+        x, y, z, vx: (r() - 0.5) * 32 * Math.sqrt(k), vy: 6 + r() * 16 * Math.sqrt(k), vz: (r() - 0.5) * 32 * Math.sqrt(k), gravity: 15,
+        life: 1 + r() * 1.4, size: 0.4 + r() * 0.35 * k, grow: 0, alpha: 1, color: r() < 0.4 ? [1, 0.5, 0.14] : [0.3, 0.2, 0.12],
       });
     }
   }
@@ -242,6 +273,32 @@ export class Scene {
         }
         foam(s.x - f.x * L * end, s.z - f.z * L * end, 0, 0, k, 9, B * 0.5, B * 0.75);
       }
+      const steam = s.spec.steam;
+      if (steam && s.status === 'fighting') {
+        for (const side of [-1, 1] as const) {
+          if (s.wheels[side] <= 0 || s.engine < 0.1) continue;
+          const q = steam.wheelF - steam.wheelR * 0.8;
+          const w = side * (B + 1.6);
+          foam(s.x + f.x * q + o.x * w, s.z + f.z * q + o.z * w, -f.x * 3, -f.z * 3, s.engine, 5.5, 1.3, 1.8);
+        }
+        const g = 0.07 + r() * 0.07;
+        if (s.engine > 0.05)
+          this.smoke.add({
+            x: s.x + f.x * steam.funnelF, y: s.spec.deckHeight + 12, z: s.z + f.z * steam.funnelF,
+            vx: f.x * s.speed, vy: 5, vz: f.z * s.speed, drag: 0.5, windage: 0.9, life: 6 + r() * 3, size: 1.1, grow: 6,
+            alpha: 0.34 * (0.3 + 0.7 * s.engine), color: [g, g, g * 1.05], fadeIn: 0.04,
+          });
+      }
+      if (s.fire > 0.03)
+        for (let i = 0; i < 1 + s.fire * 7; i++) {
+          const q = (r() * 1.5 - 0.8) * L * Math.min(1, 0.35 + s.fire);
+          const w = (r() - 0.5) * B * 1.4;
+          const [x, z] = [s.x + f.x * q + o.x * w, s.z + f.z * q + o.z * w];
+          this.flash.add({ x, y: s.spec.deckHeight + 0.5, z, vy: 5 + r() * 4, life: 0.6 + r() * 0.6, size: 3.4, grow: -1.6, alpha: 0.6, color: [1, 0.2 + r() * 0.2, 0.02], fadeIn: 0.15 });
+          const g = 0.06 + r() * 0.08;
+          if (r() < 0.5)
+            this.smoke.add({ x, y: s.spec.deckHeight + 3, z, vy: 7, drag: 0.35, windage: 0.85, life: 5 + r() * 3, size: 1.6, grow: 8, alpha: 0.4, color: [g, g * 0.95, g * 0.9], fadeIn: 0.12 });
+        }
       // Fallen masts and sinking hulls churn the water.
       if (s.status === 'sinking')
         for (let i = 0; i < 4; i++) {

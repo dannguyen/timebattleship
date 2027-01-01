@@ -1,8 +1,8 @@
 import { AMMO, TUNING } from './config';
 import { clamp, forward, starboard, type Rng } from './math';
 import type { Shot } from './gunnery';
-import { SIDES, type Ship } from './ship';
-import { halfWidth } from './specs';
+import { SIDES, type Gun, type Ship, type Side } from './ship';
+import { halfWidth, tierCount } from './specs';
 
 const D = TUNING.damage;
 
@@ -14,6 +14,8 @@ export interface HitResult {
   gunsLost: number;
   mastLost: number | null;
   rudderLost: boolean;
+  exploded: boolean;
+  wheelLost: boolean;
   stops: boolean;
 }
 
@@ -49,6 +51,8 @@ export function strikeShip(ship: Ship, shot: Shot, dt: number, rng: Rng): HitRes
     const t = i / steps;
     const p = { s: from.s + (to.s - from.s) * t, y: from.y + (to.y - from.y) * t, f: from.f + (to.f - from.f) * t };
     const hw = halfWidth(spec, p.f);
+    const wheel = hitWheel(ship, shot, p, hw, rng);
+    if (wheel) return wheel;
     if (p.y < spec.deckHeight && p.y > -0.5 && hw > 0 && Math.abs(p.s) < hw) return hitHull(ship, shot, p, dir, rng);
     if (p.y >= spec.deckHeight) {
       if (p.y < spec.deckHeight + 2.2 && Math.abs(p.s) < hw) {
@@ -62,9 +66,9 @@ export function strikeShip(ship: Ship, shot: Shot, dt: number, rng: Rng): HitRes
   return null;
 }
 
-/** How far the shooter's century outclasses the target's. */
+/** How far the shooter's era outclasses the target's. */
 const eraEdge = (ship: Ship, shot: Shot) =>
-  Math.pow(D.eraEdge, Math.floor(shot.year / 100) - Math.floor(ship.spec.year / 100));
+  Math.pow(D.eraEdge, shot.era - ship.spec.era);
 
 const result = (kind: HitKind, stops = true): HitResult => ({
   kind,
@@ -72,6 +76,8 @@ const result = (kind: HitKind, stops = true): HitResult => ({
   gunsLost: 0,
   mastLost: null,
   rudderLost: false,
+  exploded: false,
+  wheelLost: false,
   stops,
 });
 
@@ -79,6 +85,46 @@ function kill(ship: Ship, n: number): number {
   const lost = Math.min(ship.crew, n);
   ship.crew -= lost;
   return lost;
+}
+
+function destroyGun(ship: Ship, side: Side, g: Gun) {
+  g.alive = false;
+  if (g.pivot) ship.guns[-side as Side][ship.guns[side].indexOf(g)].alive = false;
+}
+
+/** Paddle boxes stand out from the side with the wheels inside. Shot smashes floats and carries on. */
+function hitWheel(ship: Ship, shot: Shot, p: Local, hw: number, rng: Rng): HitResult | null {
+  const steam = ship.spec.steam;
+  if (!steam || hw === 0 || shot.ammo === 'grape') return null;
+  const side: Side = p.s > 0 ? 1 : -1;
+  const out = Math.abs(p.s) - hw;
+  if (out < 0 || out > 3.2 || ship.wheels[side] <= 0) return null;
+  if (Math.hypot(p.f - steam.wheelF, p.y - 2) > steam.wheelR || !rng.chance(0.25)) return null;
+  const res = result('hull', false);
+  const hurt = (TUNING.steam.wheelHit * Math.pow(shot.weight / 18, 0.5) * (shot.shell ? 1.6 : 1) * eraEdge(ship, shot)) / ship.spec.toughness;
+  ship.wheels[side] = Math.max(0, ship.wheels[side] - hurt);
+  res.wheelLost = ship.wheels[side] === 0;
+  return res;
+}
+
+/** A shell bursts inside: splinters in every direction, and fire. */
+function burst(ship: Ship, heft: number, edge: number, density: number, at: { s: number; f: number }, y: number, res: HitResult, rng: Rng): number {
+  const S = TUNING.shell;
+  const power = Math.pow(heft, 0.5) * edge;
+  res.exploded = true;
+  ship.hull = Math.max(0, ship.hull - (D.hullPerHit * S.hull * power) / ship.spec.toughness);
+  ship.fire = Math.min(1, ship.fire + (S.fire * power * rng.range(0.3, 1.5)) / ship.spec.toughness);
+  let men = Math.round(S.casualties * (density / D.casualtiesPerMetre) * Math.pow(heft, 0.2) * rng.range(0.4, 1.6));
+  for (const side of SIDES)
+    for (const g of ship.guns[side]) {
+      if (!g.alive || g.pivot || Math.abs(g.y - y) > 2.5) continue;
+      if (Math.hypot(g.f - at.f, side * (ship.spec.beam / 2 - 1.6) - at.s) > S.blastRadius) continue;
+      if (!rng.chance((S.gunKill * edge) / ship.spec.toughness)) continue;
+      destroyGun(ship, side, g);
+      res.gunsLost++;
+      men++;
+    }
+  return men;
 }
 
 /**
@@ -115,20 +161,26 @@ function hitHull(ship: Ship, shot: Shot, entry: Local, dir: Local, rng: Rng): Hi
 
   energy -= wall / Math.max(0.35, square);
   // A big crew is spread over more decks, and one ball only crosses one of them.
-  const tiers = spec.decks.filter((d) => d.y < spec.deckHeight).length;
+  const tiers = tierCount(spec);
   const density = ((D.casualtiesPerMetre * ship.crew) / 260 / Math.sqrt(tiers)) * Math.pow(heft, 0.3) * edge;
   let men = 0;
   const p = { s: entry.s, f: entry.f };
+  // A shell goes off a few metres in, if it gets through the side at all.
+  let fuse = shot.shell ? rng.range(2, stern || bow ? 18 : 9) : Infinity;
   while (energy > 0) {
     p.s += dir.s;
     p.f += dir.f;
+    if (--fuse <= 0) {
+      men += burst(ship, heft, edge, density, p, entry.y, res, rng);
+      break;
+    }
     if (Math.abs(p.s) > halfWidth(spec, p.f) || halfWidth(spec, p.f) === 0) break;
     if (rng.chance(density * (0.5 + energy))) men += 1 + (rng.chance(0.3) ? 1 : 0);
     for (const side of SIDES) {
       if (Math.abs(p.s - side * (spec.beam / 2 - 1.6)) > 1.4) continue;
       for (const g of ship.guns[side]) {
         if (g.alive && Math.abs(g.y - entry.y) < 1.5 && Math.abs(g.f - p.f) < 0.9 && rng.chance((D.gunKill * edge * energy) / spec.toughness)) {
-          g.alive = false;
+          destroyGun(ship, side, g);
           res.gunsLost++;
           men += 1;
         }

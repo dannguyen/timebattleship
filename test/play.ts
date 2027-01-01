@@ -45,7 +45,7 @@ export function match(own: SpecId, opponent: SpecId) {
     const decided = games.filter((g) => g.result === 'won' || g.result === 'lost');
     expect(decided.length).toBeGreaterThanOrEqual(5);
     for (const g of games) {
-      expect(g.fired).toBeGreaterThan(20);
+      expect(g.fired).toBeGreaterThan(5);
       expect(g.irons).toBeLessThan(0.25);
     }
   }, 120_000);

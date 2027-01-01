@@ -12,6 +12,8 @@ export interface Gun {
   /** Weight of shot, in pounds. */
   shot: number;
   deck: number;
+  shell: boolean;
+  pivot: boolean;
   alive: boolean;
   /** Seconds until loaded. */
   timer: number;
@@ -62,6 +64,14 @@ export interface Ship {
   hull: number;
   leak: number;
   flood: number;
+  /** 0 = none, 1 = reaches the magazine. */
+  fire: number;
+  /** Part-casualties owed to the fire. */
+  burns: number;
+  blownUp: boolean;
+  /** Engine power being delivered, 0..1, and the state of each paddle wheel. */
+  engine: number;
+  wheels: Record<Side, number>;
   rudderHp: number;
   masts: Mast[];
   guns: Record<Side, Gun[]>;
@@ -93,6 +103,8 @@ export function createShip(
         y: d.y,
         shot: d.shot,
         deck,
+        shell: !!d.shell,
+        pivot: !!d.pivot,
         alive: true,
         timer: 0,
         fuse: null,
@@ -110,13 +122,18 @@ export function createShip(
     speed: spec.maxSpeed * 0.5,
     yawRate: 0,
     rudder: 0,
-    sail: TUNING.sailing.levels[2],
+    sail: spec.steam ? 0 : TUNING.sailing.levels[2],
     heel: 0,
     roll: 0,
     rollPhase: rng.range(0, 6),
     hull: 1,
     leak: 0,
     flood: 0,
+    fire: 0,
+    burns: 0,
+    blownUp: false,
+    engine: spec.steam ? 1 : 0,
+    wheels: { [-1]: 1, [1]: 1 } as Record<Side, number>,
     rudderHp: 1,
     masts: spec.masts.map(() => ({ hp: 1, sail: 1, standing: true })),
     guns: { [-1]: battery(), [1]: battery() } as Record<Side, Gun[]>,
@@ -158,7 +175,7 @@ export function loadedFrac(s: Ship, side: Side): number {
 export function pressure(s: Ship): number {
   const mastsLost = s.masts.filter((m) => !m.standing).length;
   return (
-    (1 - crewFrac(s)) * 1.25 + (1 - s.hull) * 0.55 + mastsLost * 0.12 + (1 - gunsAlive(s)) * 0.45 + s.flood * 0.45
+    (1 - crewFrac(s)) * 1.25 + (1 - s.hull) * 0.55 + mastsLost * 0.12 + (1 - gunsAlive(s)) * 0.45 + s.flood * 0.45 + s.fire * 0.3
   );
 }
 
@@ -171,6 +188,13 @@ export const windAngle = (heading: number, wind: Wind) => wrap(wind.from - headi
 /** How near the wind this ship can point before her sails stop drawing. */
 export const noGo = (spec: ShipSpec) => TUNING.sailing.noGo - spec.weatherly * DEG;
 
+/** Steam the ship can raise: both wheels turning, stokers at work, and water below the fires. */
+export const steamPower = (s: Ship) =>
+  s.spec.steam ? ((s.wheels[1] + s.wheels[-1]) / 2) * (0.5 + 0.5 * crewFrac(s)) * (s.flood > 0.6 ? 0 : 1) : 0;
+
+/** With enough steam up, a ship goes where she likes and the wind is only a detail. */
+export const underSteam = (s: Ship) => steamPower(s) * s.engine > 0.3;
+
 /** The speed a heading will eventually give. Shared with the AI's look-ahead. */
 export function targetSpeed(s: Ship, heading: number, sail: number, wind: Wind): number {
   let off = Math.abs(windAngle(heading, wind)) / DEG;
@@ -178,12 +202,16 @@ export function targetSpeed(s: Ship, heading: number, sail: number, wind: Wind):
   if (off < 90) off = 90 - ((90 - off) * (90 - TUNING.sailing.noGo / DEG)) / (90 - noGo(s.spec) / DEG);
   const drive = curve(TUNING.sailing.polar, off);
   const drag = (1 - 0.45 * s.flood) * (s.status === 'fighting' ? 1 : 0.4);
-  return s.spec.maxSpeed * drive * Math.pow(sail, 0.6) * rigFrac(s) * (0.6 + 0.4 * wind.strength) * drag;
+  const canvas = s.spec.maxSpeed * drive * Math.pow(sail, 0.6) * rigFrac(s) * (0.6 + 0.4 * wind.strength) * drag;
+  if (!s.spec.steam) return canvas;
+  const steam = s.spec.steam.speed * steamPower(s) * s.engine * drag;
+  // Sails help a steamer on a fair wind and only hold her back a little on a foul one.
+  return canvas > 0 ? Math.hypot(steam, canvas) : steam + canvas * 0.35;
 }
 
 /** Best turn rate available at a speed. */
 export function turnAuthority(s: Ship, speed: number): number {
-  const bite = clamp(Math.abs(speed) / (s.spec.maxSpeed * 0.5), 0.1, 1);
+  const bite = clamp(Math.abs(speed) / (s.spec.maxSpeed * 0.5), underSteam(s) ? 0.35 : 0.1, 1);
   const rudder = 0.3 + 0.7 * s.rudderHp;
   const heavy = 1 - 0.4 * s.flood;
   return s.spec.turnRate * bite * rudder * heavy;
@@ -196,13 +224,18 @@ export const speedTau = (s: Ship, speed: number, target: number) =>
     : TUNING.sailing.decelTau * Math.pow(Math.max(1, s.spec.length / 48), 2);
 
 export const inIrons = (s: Ship, wind: Wind) =>
+  !underSteam(s) &&
   Math.abs(windAngle(s.heading, wind)) < noGo(s.spec) && s.speed < s.spec.maxSpeed * 0.16 && s.sail > 0.1;
 
 export function sailShip(s: Ship, wind: Wind, dt: number) {
   const T = TUNING.sailing;
   const fighting = s.status === 'fighting';
   const helm = fighting ? clamp(s.cmd.helm, -1, 1) : 0;
-  const wantSail = fighting ? T.levels[s.cmd.sail] : 0;
+  const S = TUNING.steam;
+  // A crippled steamer falls back on her canvas.
+  const steaming = s.spec.steam && steamPower(s) > 0.3;
+  const wantSail = fighting ? (steaming ? S.canvas : T.levels)[s.cmd.sail] : 0;
+  if (s.spec.steam) s.engine = approach(s.engine, fighting ? S.engine[s.cmd.sail] : 0, S.response * dt);
 
   s.sail = approach(s.sail, wantSail, T.sailRate * (0.35 + 0.65 * crewFrac(s)) * dt);
   s.rudder = approach(s.rudder, helm, T.rudderRate * dt);
@@ -218,6 +251,7 @@ export function sailShip(s: Ship, wind: Wind, dt: number) {
     const foreRig = s.masts[0].standing ? s.masts[0].sail : 0;
     yaw -= Math.sign(off) * 0.02 * s.sail * foreRig * wind.strength;
   }
+  if (s.spec.steam) yaw += (s.wheels[-1] - s.wheels[1]) * S.pull * s.engine;
   s.yawRate += ((yaw - s.yawRate) / T.yawTau) * dt;
   s.heading = wrap(s.heading + s.yawRate * dt);
 
@@ -251,6 +285,15 @@ export function workShip(s: Ship, dt: number) {
   s.leak = Math.max(0, s.leak - D.leakRepair * hands * dt * 10);
   const inflow = s.leak + (s.hull < 0.25 ? (0.25 - s.hull) * D.floodFromHull * 4 : 0);
   s.flood = clamp(s.flood + (inflow - D.pumpRate * hands) * dt, 0, 1);
+  if (s.fire > 0) {
+    const F = TUNING.fire;
+    s.fire = clamp(s.fire + (s.fire * F.growth - F.fight * hands) * dt, 0, 1);
+    s.hull = Math.max(0, s.hull - s.fire * F.hull * dt);
+    s.burns += s.fire * F.casualties * hands * dt;
+    const lost = Math.min(s.crew, Math.floor(s.burns));
+    s.crew -= lost;
+    s.burns -= lost;
+  }
   if (s.rudderHp < 0.6) s.rudderHp = Math.min(0.6, s.rudderHp + D.rudderRepair * hands * dt);
 }
 

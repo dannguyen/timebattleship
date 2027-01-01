@@ -10,12 +10,15 @@ import {
   pressure,
   rigFrac,
   speedTau,
+  steamPower,
   targetSpeed,
   turnAuthority,
+  underSteam,
   windAngle,
   type Ship,
   type Side,
 } from './ship';
+import { firesShell } from './specs';
 import type { Controller, World } from './world';
 
 export interface AiOptions {
@@ -76,7 +79,10 @@ export function createCaptain(opts: AiOptions): Controller {
       thinkIn = 2;
     }
     steer(me, plan);
-    me.cmd.sail = fleeing || dist > 260 || Math.abs(windAngle(me.heading, world.wind)) < noGo(me.spec) ? 3 : 2;
+    const foul = Math.abs(windAngle(me.heading, world.wind)) < noGo(me.spec);
+    // A steamer furls for action and only sets canvas to run down a fair wind.
+    if (underSteam(me)) me.cmd.sail = (fleeing || dist > 260) && !foul ? 3 : 2;
+    else me.cmd.sail = fleeing || dist > 260 || foul ? 3 : 2;
 
     ammoIn -= dt;
     if (ammoIn <= 0) {
@@ -113,12 +119,13 @@ function wantsToRun(me: Ship, foe: Ship): boolean {
   const mine = pressure(me) / me.stubbornness;
   const theirs = pressure(foe) / foe.stubbornness;
   // No point showing her your stern unless you can outsail her.
-  const legs = (s: Ship) => s.spec.maxSpeed * rigFrac(s) * (1 - 0.45 * s.flood);
+  const legs = (s: Ship) => Math.hypot(s.spec.maxSpeed * rigFrac(s), (s.spec.steam?.speed ?? 0) * steamPower(s)) * (1 - 0.45 * s.flood);
   const canOutrun = legs(me) > legs(foe) * 1.02;
   return canOutrun && ((mine > 0.82 && mine > theirs + 0.3) || gunsAlive(me) < 0.15);
 }
 
 function chooseAmmo(me: Ship, foe: Ship, dist: number, fleeing: boolean): AmmoId {
+  if (firesShell(me.spec)) return 'round';
   if (fleeing) return 'chain';
   if (dist < 65) return 'grape';
   const fresh = pressure(foe) < 0.2 && foe.masts.every((m) => m.standing);
@@ -158,7 +165,8 @@ function imagine(world: World, me: Ship, foe: Ship, heading: number, turn: Side,
   let fz = foe.z;
   let fh = foe.heading;
   const fv = foe.speed;
-  const sail = fleeing ? 1 : Math.max(me.sail, 0.72);
+  const steaming = underSteam(me);
+  const sail = steaming ? me.sail : fleeing ? 1 : Math.max(me.sail, 0.72);
   let score = 0;
   for (let t = STEP; t <= HORIZON; t += STEP) {
     const off = wrap(heading - h);
@@ -186,7 +194,7 @@ function imagine(world: World, me: Ship, foe: Ship, heading: number, turn: Side,
     let now = 0;
     if (r < 42) now -= 3 * (1 - r / 60);
     // Lying in irons is the worst place to be.
-    if (Math.abs(windAngle(h, wind)) < noGo(me.spec)) now -= speed < 2.5 ? 1.2 : 0.25;
+    if (!steaming && Math.abs(windAngle(h, wind)) < noGo(me.spec)) now -= speed < 2.5 ? 1.2 : 0.25;
 
     const close = clamp(1.25 - r / 300, 0, 1);
     const sternOn = back > 2.5 || back < -2.5 ? 1.5 : 0;

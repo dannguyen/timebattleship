@@ -101,6 +101,13 @@ export class Sound {
     this.burst('bandpass', 1500 + Math.random() * 900, 220, 0.22, 0.6 * near);
   }
 
+  explosion(distance: number) {
+    if (!this.ctx || this.muted) return;
+    const near = 1 / (1 + distance / 400);
+    this.burst('lowpass', 2600, 40, 4, 1.3 * near);
+    this.burst('lowpass', 500, 30, 5, 1.1 * near, 0.25);
+  }
+
   splash(distance: number) {
     if (!this.allowed()) return;
     this.burst('highpass', 900, 2600, 0.5, 0.07 / (1 + distance / 150));

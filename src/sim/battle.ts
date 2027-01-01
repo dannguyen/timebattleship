@@ -7,7 +7,7 @@ import { World, type Controller } from './world';
 
 export interface Entry {
   id: SpecId;
-  /** Her name under your colours, and under the enemy's. All invented. */
+  /** Her name under your colours, and under the enemy's. Invented, except for Perry's squadron. */
   names: [string, string];
   blurb: string;
   /** How much an enemy crew will take before striking. */
@@ -72,6 +72,27 @@ export const FLEET: Entry[] = [
     blurb: 'A 24-pounder frigate with thick sides. Newer guns tear through last century’s ships, even bigger ones.',
     stubbornness: 0.9,
     ai: { aimError: 0.05, reaction: 0.7, preferRange: 130 },
+  },
+  {
+    id: 'mississippi',
+    names: ['Mississippi', 'Missouri'],
+    blurb: 'Perry’s old favourite. Steams straight into the wind, and her Paixhans shells burst inside a ship and set her alight.',
+    stubbornness: 0.95,
+    ai: { aimError: 0.05, reaction: 0.7, preferRange: 150 },
+  },
+  {
+    id: 'saratoga',
+    names: ['Saratoga', 'Plymouth'],
+    blurb: 'Sail only, and towed into Edo Bay by the steamers. Heavy 32-pounders with four shell guns among them.',
+    stubbornness: 0.95,
+    ai: { aimError: 0.05, reaction: 0.7, preferRange: 125 },
+  },
+  {
+    id: 'susquehanna',
+    names: ['Susquehanna', 'Powhatan'],
+    blurb: 'Perry’s flagship at Edo Bay. Few guns but enormous ones, and three of them swing to either side. Mind her paddle wheels.',
+    stubbornness: 1,
+    ai: { aimError: 0.045, reaction: 0.6, preferRange: 155 },
   },
 ];
 

@@ -9,8 +9,9 @@ export interface Shot {
   ammo: AmmoId;
   /** Weight of shot, in pounds. */
   weight: number;
-  /** Year of the ship that fired it. */
-  year: number;
+  /** Era of the ship that fired it. */
+  era: number;
+  shell: boolean;
   x: number;
   y: number;
   z: number;
@@ -106,6 +107,12 @@ export function serveGuns(s: Ship, dt: number, rng: Rng, onFire: (shots: Shot[],
       if (g.fuse > 0) continue;
       g.fuse = null;
       g.timer = s.spec.reload * rng.range(0.9, 1.15);
+      // A pivot gun is one gun, so firing it to port leaves it empty to starboard too.
+      if (g.pivot) {
+        const twin = s.guns[-side as Side][s.guns[side].indexOf(g)];
+        twin.timer = g.timer;
+        twin.fuse = null;
+      }
       const sol = solve(s, side, s.cmd.aim, s.ammo);
       onFire(discharge(s, side, g, sol, rng), g, side, sol.bearing);
     }
@@ -116,12 +123,12 @@ function discharge(s: Ship, side: Side, g: Gun, sol: Solution, rng: Rng): Shot[]
   const a = AMMO[s.ammo];
   const fwd = forward(s.heading);
   const stb = starboard(s.heading);
-  const reach = side * (s.spec.beam / 2 + 0.6);
+  const reach = side * (s.spec.beam / 2 + (g.pivot ? -1.5 : 0.6));
   const x = s.x + fwd.x * g.f + stb.x * reach;
   const z = s.z + fwd.z * g.f + stb.z * reach;
   const range = Math.max(40, sol.landing.range);
   const converge = -side * Math.atan((-g.f * G.convergence) / range);
-  const skill = (g.rolling ? G.rollingAccuracy : 1) * a.spread * (1.3 - 0.3 * (s.crew / s.spec.crew));
+  const skill = (g.rolling ? G.rollingAccuracy : 1) * a.spread * s.spec.scatter * (1.3 - 0.3 * (s.crew / s.spec.crew));
   // Each deck is laid for its own height.
   const near = Math.min(range, 400);
   const lay =
@@ -135,7 +142,8 @@ function discharge(s: Ship, side: Side, g: Gun, sol: Solution, rng: Rng): Shot[]
       owner: s.id,
       ammo: s.ammo,
       weight: g.shot,
-      year: s.spec.year,
+      era: s.spec.era,
+      shell: g.shell && s.ammo === 'round',
       x,
       y: g.y,
       z,

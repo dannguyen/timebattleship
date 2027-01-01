@@ -4,7 +4,7 @@ import { strikeShip } from '../src/sim/damage';
 import { offBeam, rangeAt, sideOf, solve, solveElevation, type Shot } from '../src/sim/gunnery';
 import { DEG, Rng, bearing, forward, starboard, wrap } from '../src/sim/math';
 import { createShip, inIrons, loadedFrac, portsShut, windAngle, type Ship } from '../src/sim/ship';
-import { SPECS } from '../src/sim/specs';
+import { SPECS, gunCount } from '../src/sim/specs';
 import { World } from '../src/sim/world';
 
 const ship = (heading = 0, x = 0, z = 0, id = 1) =>
@@ -139,8 +139,8 @@ describe('damage', () => {
       const s = ship(0);
       const shot: Shot =
         from === 'side'
-          ? { owner: 9, ammo: 'round', weight: 18, year: 1805, x: -5.5, y: 3, z: rng.range(-12, 12), vx: 130, vy: 0, vz: 0, travelled: 100, dead: false }
-          : { owner: 9, ammo: 'round', weight: 18, year: 1805, x: rng.range(-3, 3), y: 3, z: 23.5, vx: 0, vy: 0, vz: -130, travelled: 100, dead: false };
+          ? { owner: 9, ammo: 'round', weight: 18, era: 2, shell: false, x: -5.5, y: 3, z: rng.range(-12, 12), vx: 130, vy: 0, vz: 0, travelled: 100, dead: false }
+          : { owner: 9, ammo: 'round', weight: 18, era: 2, shell: false, x: rng.range(-3, 3), y: 3, z: 23.5, vx: 0, vy: 0, vz: -130, travelled: 100, dead: false };
       strikeShip(s, shot, 1 / 60, rng);
       dead += s.spec.crew - s.crew;
     }
@@ -188,8 +188,7 @@ describe('the fleet', () => {
 
   it('carries the guns each rate claims', () => {
     for (const s of Object.values(SPECS)) {
-      const perSide = s.decks.reduce((n, d) => n + d.guns, 0);
-      expect(s.rate).toContain(`${perSide * 2}-gun`);
+      expect(s.rate).toContain(`${gunCount(s)}-gun`);
     }
   });
   for (const id of Object.keys(SPECS) as (keyof typeof SPECS)[]) {
@@ -244,17 +243,75 @@ describe('the fleet', () => {
     expect(spread('frigate32')).toBeGreaterThan(spread('frigate') * 2);
   });
   it('lets a newer gun do far more harm than an older one to the same target', () => {
-    const harm = (year: number, target: keyof typeof SPECS) => {
+    const harm = (era: number, target: keyof typeof SPECS) => {
       const rng = new Rng(4);
       let n = 0;
       for (let i = 0; i < 200; i++) {
         const s = make(target, 0);
-        strikeShip(s, { owner: 9, ammo: 'round', weight: 18, year, x: -4.6, y: 3, z: rng.range(-9, 9), vx: 130, vy: 0, vz: 0, travelled: 100, dead: false }, 1 / 60, rng);
+        strikeShip(s, { owner: 9, ammo: 'round', weight: 18, era, shell: false, x: -4.6, y: 3, z: rng.range(-9, 9), vx: 130, vy: 0, vz: 0, travelled: 100, dead: false }, 1 / 60, rng);
         n += 1 - s.hull;
       }
       return n;
     };
-    expect(harm(1805, 'frigate32')).toBeGreaterThan(harm(1757, 'frigate32') * 1.5);
-    expect(harm(1757, 'frigate')).toBeLessThan(harm(1805, 'frigate') * 0.7);
+    expect(harm(2, 'frigate32')).toBeGreaterThan(harm(1, 'frigate32') * 1.5);
+    expect(harm(1, 'frigate')).toBeLessThan(harm(2, 'frigate') * 0.7);
+  });
+
+  const holding = (s: Ship, h: number) => () => (s.cmd.helm = Math.max(-1, Math.min(1, wrap(h - s.heading) * 4)));
+  it('steams straight into the wind, where a sailing ship stops', () => {
+    const speeds = (['susquehanna', 'saratoga'] as const).map((id) => {
+      const s = make(id, 0);
+      sail(s, 60, north, holding(s, 0));
+      return s.speed;
+    });
+    expect(speeds[0]).toBeGreaterThan(8);
+    expect(speeds[1]).toBeLessThan(1);
+  });
+  it('slows and pulls to the side of a lost paddle wheel, then falls back on sail without either', () => {
+    const s = make('susquehanna', 90 * DEG);
+    sail(s, 40, north, holding(s, 90 * DEG));
+    const whole = s.speed;
+    s.wheels[1] = 0;
+    s.cmd.helm = 0;
+    sail(s, 6, north);
+    expect(wrap(s.heading - 90 * DEG)).toBeGreaterThan(0.02);
+    sail(s, 40, north, holding(s, 90 * DEG));
+    expect(s.speed).toBeLessThan(whole * 0.7);
+    s.wheels[-1] = 0;
+    sail(s, 60, north, holding(s, 90 * DEG));
+    expect(s.sail).toBeGreaterThan(0.5);
+    expect(s.speed).toBeGreaterThan(2);
+  });
+  it('fires a pivot gun to one side only', () => {
+    const s = make('susquehanna', 90 * DEG);
+    s.cmd.aim = { x: 0, z: 100 };
+    s.cmd.fire = { side: 1, rolling: false };
+    sail(s, 2, north);
+    expect(s.guns[-1].filter((g) => g.timer <= 0).length).toBe(3);
+    expect(s.guns[1].filter((g) => g.timer <= 0).length).toBe(0);
+  });
+  it('sets ships alight with shell but not with shot', () => {
+    const burn = (shell: boolean) => {
+      const s = make('frigate', 0);
+      const rng = new Rng(2);
+      for (let i = 0; i < 6; i++)
+        strikeShip(s, { owner: 9, ammo: 'round', weight: 51, era: 2, shell, x: -5.5, y: 3, z: i * 3 - 8, vx: 130, vy: 0, vz: 0, travelled: 80, dead: false }, 1 / 60, rng);
+      return s;
+    };
+    expect(burn(false).fire).toBe(0);
+    expect(burn(true).fire).toBeGreaterThan(0.1);
+    expect(burn(true).crew).toBeLessThan(burn(false).crew);
+  });
+  it('puts out a small fire, but a big one reaches the magazine', () => {
+    const [small, big] = [0.2, 0.75].map((fire) => {
+      const s = make('frigate', 120 * DEG);
+      s.stubbornness = 99;
+      s.fire = fire;
+      sail(s, 45, north);
+      return s;
+    });
+    expect(small.fire).toBe(0);
+    expect(small.status).toBe('fighting');
+    expect(big.blownUp).toBe(true);
   });
 });

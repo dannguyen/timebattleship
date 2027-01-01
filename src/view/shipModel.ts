@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, wrap } from '../sim/math';
+import { sideOf } from '../sim/gunnery';
 import { portsShut, type Ship, type Side, type Wind } from '../sim/ship';
-import { halfWidth, type ShipSpec } from '../sim/specs';
+import { halfWidth, tierCount, type ShipSpec } from '../sim/specs';
 import type { Ocean } from './ocean';
 
 /*
@@ -68,11 +69,12 @@ function buildHull(spec: ShipSpec, liv: Livery): THREE.BufferGeometry {
   ];
   let y = 0.35;
   for (const deck of spec.decks) {
-    if (deck.y > d) continue;
+    if (deck.y > d || deck.y < y) continue;
     const low = y === 0.35;
     bands.push([y, deck.y - 1, low ? 0.93 : 1, 1, low ? liv.wale : liv.hull]);
     y = deck.y + 0.85;
-    bands.push([deck.y - 1, y, 1, 1, liv.stripe]);
+    // The paddle frigates were black from rail to waterline.
+    bands.push([deck.y - 1, y, 1, 1, spec.steam ? liv.hull : liv.stripe]);
   }
   bands.push([y, d + 0.35, 1, 0.94, liv.hull], [d + 0.35, d + 1.1, 0.94, 0.92, liv.trim]);
   const stations: number[] = [];
@@ -118,7 +120,7 @@ function buildHull(spec: ShipSpec, liv: Livery): THREE.BufferGeometry {
   }
 
   // Gun ports: dark squares set just proud of the stripe.
-  for (const deck of spec.decks)
+  for (const deck of spec.decks.filter((k) => !k.pivot))
     for (let i = 0; i < deck.guns; i++) {
       const f = L * (deck.from + ((deck.to - deck.from) * i) / (deck.guns - 1));
       const size = deck.y > d ? 0.7 : 0.95;
@@ -130,7 +132,7 @@ function buildHull(spec: ShipSpec, liv: Livery): THREE.BufferGeometry {
   const sw = halfWidth(spec, -L / 2 + 0.01);
   const sy = d * 0.82 + 1.6;
   parts.push(box(sw * 1.9, 0.25, 0.5, 0, sy + 1.1, L / 2 + 0.2, liv.trim));
-  const tiers = Math.max(1, spec.decks.filter((k) => k.y < d).length);
+  const tiers = tierCount(spec);
   for (let t = 0; t < tiers; t++)
     for (let i = -2; i <= 2; i++) parts.push(box(sw * 0.27, 1.3, 0.2, i * sw * 0.36, sy - t * 2.2, L / 2 + 0.05, '#e8c87a'));
   if (spec.oldRig) {
@@ -141,8 +143,21 @@ function buildHull(spec: ShipSpec, liv: Livery): THREE.BufferGeometry {
 
   // Deck furniture.
   const at = (f: number) => d + sheer(spec, f);
-  for (const f of [L * 0.18, L * 0.08, -L * 0.14]) parts.push(box(3, 0.45, 2.6, 0, at(f) + 0.2, -f, '#5d4630'));
-  parts.push(box(2, 0.7, 6.5, -1.3, at(L * 0.12) + 0.9, -L * 0.13, '#e0d6bd'), box(1.7, 0.7, 5.6, 1.3, at(L * 0.12) + 0.9, -L * 0.13, '#8a3b2c'));
+  if (spec.steam) {
+    const { funnelF, wheelF, wheelR } = spec.steam;
+    parts.push(spar(v(0, d, -funnelF), v(0, d + 12, -funnelF), 1.35, 1.25, '#17181b'));
+    parts.push(spar(v(0, d + 11.3, -funnelF), v(0, d + 12.2, -funnelF), 1.5, 1.5, '#2a2c30'));
+    // The bridge: a walkway between the paddle boxes.
+    parts.push(box(spec.beam + 4, 0.25, 1.8, 0, Math.max(d + 2.2, wheelR + 1.9), -wheelF, '#8d6f48'));
+  }
+  // Pivot guns stand on a turntable on the centreline.
+  for (const k of spec.decks.filter((q) => q.pivot))
+    for (let i = 0; i < k.guns; i++) {
+      const f = L * (k.from + ((k.to - k.from) * i) / (k.guns - 1));
+      parts.push(paint(new THREE.CylinderGeometry(2.1, 2.1, 0.3, 16).translate(0, at(f) + 0.15, -f), '#4a4038'));
+    }
+  for (const f of spec.steam ? [L * 0.18] : [L * 0.18, L * 0.08, -L * 0.14]) parts.push(box(3, 0.45, 2.6, 0, at(f) + 0.2, -f, '#5d4630'));
+  if (!spec.steam) parts.push(box(2, 0.7, 6.5, -1.3, at(L * 0.12) + 0.9, -L * 0.13, '#e0d6bd'), box(1.7, 0.7, 5.6, 1.3, at(L * 0.12) + 0.9, -L * 0.13, '#8a3b2c'));
   parts.push(box(0.9, 1.3, 0.3, 0, at(-L * 0.36) + 0.7, L * 0.36, SPAR));
   parts.push(box(spec.beam * 0.62, 0.9, 0.25, 0, at(-L * 0.24), L * 0.205, liv.trim));
 
@@ -242,6 +257,7 @@ export class ShipModel {
   private flag: THREE.Mesh;
   private flagBase: Float32Array;
   private brace = 0;
+  private wheels: { side: Side; wheel: THREE.Mesh; cover: THREE.Mesh }[] = [];
   private t = Math.random() * 10;
 
   constructor(
@@ -267,6 +283,7 @@ export class ShipModel {
     this.barrels = { [-1]: battery(), [1]: battery() } as Record<Side, THREE.InstancedMesh>;
     this.recoil = { [-1]: ship.guns[-1].map(() => 0), [1]: ship.guns[1].map(() => 0) } as Record<Side, number[]>;
 
+    if (spec.steam) this.buildWheels(spec, liv, wood);
     spec.masts.forEach((_, i) => this.masts.push(this.buildMast(i, liv, wood)));
 
     const flagGeo = new THREE.PlaneGeometry(7.5, 4.8, 10, 3).translate(3.75, 0, 0);
@@ -278,6 +295,29 @@ export class ShipModel {
     this.flag.castShadow = true;
     this.flag.position.set(0, spec.deckHeight + 9, spec.length * 0.5);
     this.root.add(this.flag);
+  }
+
+  private buildWheels(spec: ShipSpec, liv: Livery, wood: THREE.Material) {
+    const { wheelF, wheelR: R } = spec.steam!;
+    for (const side of [-1, 1] as const) {
+      const x = side * (halfWidth(spec, wheelF) + 1.5);
+      const floats: THREE.BufferGeometry[] = [];
+      for (let i = 0; i < 14; i++) {
+        const a = (i / 14) * Math.PI * 2;
+        floats.push(paint(new THREE.BoxGeometry(2.5, 0.9, 0.22).translate(0, R - 0.5, 0).rotateX(a), '#7a2f22'));
+        floats.push(paint(new THREE.BoxGeometry(0.2, R, 0.2).translate(0, R / 2, 0).rotateX(a), '#2c2a28'));
+      }
+      const wheel = new THREE.Mesh(mergeGeometries(floats), wood);
+      wheel.position.set(x, 2, -wheelF);
+      const half = (r: number, w: number, color: string) =>
+        paint(new THREE.CylinderGeometry(r, r, w, 22, 1, false, 0, Math.PI).rotateZ(Math.PI / 2), color);
+      const sill = box(3.3, 0.35, R * 2 + 1.6, 0, 0, 0, liv.trim);
+      const cover = new THREE.Mesh(mergeGeometries([half(R + 0.5, 3, liv.hull), half(R + 0.65, 0.3, liv.stripe).translate(side * 1.5, 0, 0), sill]), wood);
+      cover.position.copy(wheel.position);
+      cover.castShadow = cover.receiveShadow = true;
+      this.root.add(wheel, cover);
+      this.wheels.push({ side, wheel, cover });
+    }
   }
 
   private buildMast(i: number, liv: Livery, wood: THREE.Material): MastView {
@@ -324,6 +364,7 @@ export class ShipModel {
     const yardParts: THREE.BufferGeometry[] = [];
     plan.forEach(([y, drop, top, foot, setAt], n) => {
       const w = k * top;
+      if (i === 2 && spec.barque) return;
       yardParts.push(spar(v(-w / 2, H * y, -0.8), v(0, H * y, -0.8), 0.12, 0.27), spar(v(w / 2, H * y, -0.8), v(0, H * y, -0.8), 0.12, 0.27));
       if (i === 2 && n === 0) return; // the mizzen carries a spanker instead of a course
       addSail(sailGeometry(w * 0.93, k * foot * 0.93, H * drop), setAt, yards, H * y - 0.2, -0.95);
@@ -428,6 +469,14 @@ export class ShipModel {
       if (!state.standing) this.fall(m, dt, to);
     });
 
+    for (const w of this.wheels) {
+      const hp = s.wheels[w.side];
+      w.wheel.rotation.x -= dt * 1.7 * s.engine * (hp > 0 ? 1 : 0);
+      // A wrecked wheel shows as a collapsed box.
+      const sag = hp > 0 ? 1 : 0.45;
+      w.cover.scale.y += (sag - w.cover.scale.y) * Math.min(1, dt * 3);
+      w.wheel.visible = hp > 0;
+    }
     for (const side of [-1, 1] as const) this.drawGuns(side, dt);
     this.drawFlag(dt, to);
   }
@@ -448,11 +497,18 @@ export class ShipModel {
     const spec = this.ship.spec;
     const mat = new THREE.Matrix4();
     const shut = portsShut(this.ship, side);
+    const engaged = sideOf(this.ship, this.ship.cmd.aim) === side;
     this.ship.guns[side].forEach((g, i) => {
       this.recoil[side][i] = Math.max(0, this.recoil[side][i] - dt * 0.5);
       // Run out when loaded, hauled in while loading.
       const inboard = shut && g.deck === 0 ? 2.6 : this.recoil[side][i] > 0 ? 1.5 * this.recoil[side][i] : g.timer > 1 ? 0.8 : 0;
       const x = side * (halfWidth(spec, g.f) + 0.5 - inboard);
+      if (g.pivot) {
+        const k = g.alive && engaged ? 1.9 : 0;
+        mat.makeScale(side * k, k, k).setPosition(side * (1.4 - this.recoil[side][i] * 1.5), spec.deckHeight + sheer(spec, g.f) + 1.2, -g.f);
+        mesh.setMatrixAt(i, mat);
+        return;
+      }
       const y = lift(spec, g.y, g.f);
       const k = g.alive ? Math.pow(g.shot / 18, 0.33) : 0;
       mat.makeScale(side * k, k, k).setPosition(x, y, -g.f);

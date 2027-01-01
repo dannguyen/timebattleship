@@ -1,5 +1,5 @@
 import { TUNING } from './config';
-import { strikeShip, type HitResult } from './damage';
+import { dropMast, strikeShip, type HitResult } from './damage';
 import { orderFire, serveGuns, type Shot } from './gunnery';
 import { Rng, forward, wrap } from './math';
 import { pressure, sailShip, workShip, type Ship, type Side, type Wind } from './ship';
@@ -10,6 +10,9 @@ export type WorldEvent =
   | { type: 'hit'; ship: Ship; by: number; x: number; y: number; z: number; result: HitResult }
   | { type: 'mast'; ship: Ship; index: number }
   | { type: 'rudder'; ship: Ship }
+  | { type: 'wheel'; ship: Ship }
+  | { type: 'ablaze'; ship: Ship }
+  | { type: 'explode'; ship: Ship }
   | { type: 'collide'; a: Ship; b: Ship; x: number; z: number; force: number }
   | { type: 'struck'; ship: Ship }
   | { type: 'sinking'; ship: Ship }
@@ -72,7 +75,9 @@ export class World {
       if (ship.status === 'sunk') continue;
       if (ship.status === 'fighting') this.controllers.get(ship.id)?.(this, ship, dt);
       sailShip(ship, this.wind, dt);
+      const before = ship.fire;
       workShip(ship, dt);
+      if (before < 1 && ship.fire >= 1 && ship.status !== 'sinking') this.blowUp(ship);
       if (ship.status === 'fighting') this.fight(ship, dt);
       this.checkFate(ship, dt);
     }
@@ -90,6 +95,18 @@ export class World {
       const { x, y, z } = shots[0];
       this.events.push({ type: 'gun', ship, side, x, y, z, bearing, gun: ship.guns[side].indexOf(gun) });
     });
+  }
+
+  /** The fire has reached the magazine. */
+  private blowUp(ship: Ship) {
+    ship.blownUp = true;
+    ship.status = 'sinking';
+    ship.sinkTime = 7;
+    ship.crew = Math.round(ship.crew * 0.25);
+    ship.hull = 0;
+    for (let i = 0; i < ship.masts.length; i++) if (ship.masts[i].standing) this.events.push({ type: 'mast', ship, index: dropMast(ship, i) });
+    for (const side of [-1, 1] as const) for (const g of ship.guns[side]) g.alive = false;
+    this.events.push({ type: 'explode', ship });
   }
 
   private checkFate(ship: Ship, dt: number) {
@@ -118,8 +135,11 @@ export class World {
       shot.travelled += Math.hypot(shot.vx, shot.vz) * dt;
       for (const ship of this.ships) {
         if (ship.id === shot.owner || ship.status === 'sunk') continue;
+        const cool = ship.fire < 0.25;
         const result = strikeShip(ship, shot, dt, this.rng);
         if (!result) continue;
+        if (cool && ship.fire >= 0.25) this.events.push({ type: 'ablaze', ship });
+        if (result.wheelLost) this.events.push({ type: 'wheel', ship });
         this.events.push({ type: 'hit', ship, by: shot.owner, x: shot.x, y: shot.y, z: shot.z, result });
         if (result.mastLost !== null) this.events.push({ type: 'mast', ship, index: result.mastLost });
         if (result.rudderLost) this.events.push({ type: 'rudder', ship });

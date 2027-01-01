@@ -102,7 +102,7 @@ body:not([data-mode='battle']) #hud {
 #wind strong {
   font-size: 26px !important;
 }
-#wind .alarm {
+#hud .alarm {
   color: #ff8a70;
 }
 .rose-ring {
@@ -132,6 +132,10 @@ body:not([data-mode='battle']) #hud {
 #foe > span {
   display: block;
   font-size: 14px;
+}
+#my-crew {
+  font-size: 14px;
+  white-space: nowrap;
 }
 #mine {
   bottom: 16px;
@@ -165,6 +169,22 @@ body:not([data-mode='battle']) #hud {
   fill: #41272280;
   stroke: var(--wound);
   stroke-width: 0.25;
+}
+.wheel {
+  fill: #4d5558;
+  stroke: #f3ead4;
+  stroke-width: 0.3;
+}
+.wheel[data-s='hurt'] {
+  fill: var(--ochre);
+}
+.wheel[data-s='lost'] {
+  fill: var(--wound);
+}
+.funnel {
+  fill: #111416;
+  stroke: #a9bcb9;
+  stroke-width: 0.4;
 }
 .mast,
 .rudder {
@@ -633,7 +653,7 @@ b small {
   background: var(--ochre);
 }
 .touching #mine {
-  width: 210px;
+  width: 240px;
   bottom: var(--b);
 }
 .touching #my-crew {
