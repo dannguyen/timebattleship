@@ -5,6 +5,7 @@ import { clamp, forward, starboard } from '../sim/math';
 import { longArm, maxRange, type Ship, type Side } from '../sim/ship';
 import type { Era } from '../sim/specs';
 import type { World, WorldEvent } from '../sim/world';
+import { Debris } from './debris';
 import { Ocean } from './ocean';
 import { Particles } from './particles';
 import { ShipModel, type Livery } from './shipModel';
@@ -54,6 +55,7 @@ export class Scene {
   private foam = new Particles({ capacity: 4500, ragged: 1.1, order: 1, flat: true });
   private spray = new Particles({ capacity: 2500, ragged: 0.5, order: 4 });
   private flash = new Particles({ capacity: 900, ragged: 0.4, order: 6, additive: true });
+  private debris = new Debris(matchMedia('(pointer: coarse)').matches ? 700 : 1800);
   private shots: THREE.InstancedMesh;
   private aim = new AimOverlay();
   private focus = new THREE.Vector3();
@@ -90,7 +92,7 @@ export class Scene {
     const ball = new THREE.SphereGeometry(0.55, 8, 6).scale(1, 1, 2.6);
     this.shots = new THREE.InstancedMesh(ball, new THREE.MeshBasicMaterial({ color: 0x0b0b0d }), MAX_SHOTS);
     this.shots.frustumCulled = false;
-    this.scene.add(this.ocean.mesh, this.shots, this.foam.mesh, this.spray.mesh, this.smoke.mesh, this.flash.mesh, this.aim.group);
+    this.scene.add(this.ocean.mesh, this.shots, this.debris.mesh, this.foam.mesh, this.spray.mesh, this.smoke.mesh, this.flash.mesh, this.aim.group);
     this.lead = new THREE.Mesh(
       new THREE.RingGeometry(0.72, 1, 4, 1).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: 0xe3a53c, transparent: true, opacity: 0.95, depthTest: false, side: THREE.DoubleSide }),
@@ -115,6 +117,7 @@ export class Scene {
     }
     this.models.clear();
     for (const p of [this.smoke, this.foam, this.spray, this.flash]) p.clear();
+    this.debris.clear();
     this.ocean.reset();
     // A fleet action shares the same smoke budget.
     this.puffs = clamp(13 - world.ships.length, world.ships.length > 25 ? 3 : 5, 11);
@@ -188,6 +191,7 @@ export class Scene {
         if (e.big) this.sound.splash(this.earshot(e.x, e.z));
       } else if (e.type === 'hit') {
         this.splinters(e.x, e.y, e.z, e.result.kind, world);
+        this.smash(e);
         if (e.result.exploded) this.blast(e.x, e.y + 1, e.z, bulk(e.weight));
         if (e.result.exploded && e.weight > 500) this.sound.explosion(this.earshot(e.x, e.z));
         if (e.result.kind !== 'rig' && e.result.kind !== 'deck') e.result.kind === 'armour' ? this.sound.clang(this.earshot(e.x, e.z)) : this.sound.hit(this.earshot(e.x, e.z));
@@ -199,6 +203,12 @@ export class Scene {
         for (let i = 0; i < 7; i++) {
           const q = (i / 6 - 0.5) * e.ship.spec.length * 0.8;
           const f = forward(e.ship.heading);
+          const a = Math.random() * Math.PI * 2;
+          if (!e.ship.spec.armour)
+            this.debris.shatter({
+              x: e.ship.x + f.x * q, y: 5, z: e.ship.z + f.z * q, dx: Math.cos(a), dz: Math.sin(a),
+              count: this.handheld ? 22 : 45, long: 13, speed: 36, paint: this.paintOf(e.ship),
+            });
           this.blast(e.ship.x + f.x * q, 6 + Math.random() * 8, e.ship.z + f.z * q, 4);
         }
         this.sound.explosion(this.earshot(e.ship.x, e.ship.z));
@@ -206,6 +216,17 @@ export class Scene {
       } else if (e.type === 'mast' || e.type === 'collide') {
         const at = e.type === 'mast' ? e.ship : e;
         this.sound.timber(this.earshot(at.x, at.z));
+        if (e.type === 'mast' && !e.ship.blownUp) {
+          // The mast tears out a shower of wood where it breaks.
+          const f = forward(e.ship.heading);
+          const m = e.ship.spec.masts[e.index].f;
+          for (const k of [-1, 1])
+            this.debris.shatter({ x: e.ship.x + f.x * m, y: e.ship.spec.deckHeight + 3, z: e.ship.z + f.z * m, dx: -f.z * k, dz: f.x * k, count: 16, long: 6.5, speed: 13, paint: '#9a6b3c' });
+        } else if (e.type === 'collide' && e.force > 1.5) {
+          const soft = e.a.spec.armour ? e.b : e.a;
+          if (!soft.spec.armour)
+            this.debris.shatter({ x: e.x, y: 4, z: e.z, dx: e.x - soft.x, dz: e.z - soft.z, count: Math.min(40, 6 + e.force * 2), long: 5, speed: 9 + Math.min(12, e.force), paint: this.paintOf(soft) });
+        }
       }
     }
   }
@@ -294,6 +315,38 @@ export class Scene {
         color: [0.88, 0.94, 0.94],
       });
     this.foam.add({ x, y: y + 0.4, z, life: 3.5, size: 1, grow: 5 * k, alpha: 0.6, color: [0.8, 0.88, 0.88] });
+  }
+
+  private paintOf = (s: Ship) => LIVERIES[s.spec.era][s.team % 2].hull;
+
+  /** Shot going through a wooden side throws planking outwards, and far more of it if a shell bursts. */
+  private smash({ ship, x, y, z, result, weight }: Extract<WorldEvent, { type: 'hit' }>) {
+    if (ship.spec.armour || result.kind === 'deck' || result.kind === 'armour') return;
+    const heft = bulk(weight);
+    const share = this.handheld ? 0.5 : 1;
+    const out = { x, y: Math.max(1, y), z, dx: x - ship.x, dz: z - ship.z, paint: this.paintOf(ship) };
+    if (result.kind === 'rig') {
+      if (weight > 15) this.debris.shatter({ ...out, count: 2, long: 1.8, speed: 7, paint: '#9a6b3c' });
+      return;
+    }
+    // Out from the side she was hit on, not along the keel.
+    if (result.kind !== 'rake') {
+      const o = starboard(ship.heading);
+      const side = Math.sign(out.dx * o.x + out.dz * o.z) || 1;
+      out.dx = o.x * side;
+      out.dz = o.z * side;
+    }
+    const n = result.kind === 'glance' ? 4 : result.kind === 'rake' ? 20 : 12;
+    this.debris.shatter({ ...out, count: Math.ceil(n * share * heft), long: (result.kind === 'glance' ? 2.2 : 4.4) * Math.sqrt(heft), speed: 13 * Math.sqrt(heft) });
+    // A burst throws the deck up too, every way at once.
+    if (result.exploded)
+      for (const k of [1, -1]) this.debris.shatter({ ...out, y: ship.spec.deckHeight, dx: out.dx * k, dz: out.dz * k, count: Math.ceil(16 * share * heft), long: 5.5 * Math.sqrt(heft), speed: 16 * Math.sqrt(heft) });
+    // Dust and powdered timber.
+    for (let i = 0; i < (result.kind === 'glance' ? 1 : 3); i++)
+      this.smoke.add({
+        x, y, z, vx: out.dx * 0.1 + (Math.random() - 0.5) * 6, vy: 2 + Math.random() * 3, vz: out.dz * 0.1 + (Math.random() - 0.5) * 6, drag: 1.5, windage: 0.6,
+        life: 1.2 + Math.random() * 1.3, size: 0.9 * heft, grow: 3.5 * heft, alpha: 0.34, color: [0.7, 0.57, 0.4], fadeIn: 0.05,
+      });
   }
 
   private splinters(x: number, y: number, z: number, kind: string, world: World) {
@@ -478,6 +531,7 @@ export class Scene {
     const wz = Math.cos(world.wind.from) * 7 * world.wind.strength;
     for (const p of [this.smoke, this.foam, this.spray, this.flash]) p.update(simDt, wx, wz);
 
+    this.debris.update(simDt, (x, z) => this.ocean.height(x, z), (x, z) => this.splash(x, z, 0.3));
     const o = new THREE.Object3D();
     const n = Math.min(MAX_SHOTS, world.shots.length);
     for (let i = 0; i < n; i++) {
