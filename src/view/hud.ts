@@ -163,6 +163,12 @@ export class Hud {
     this.lines = [];
   }
 
+  orders(text: string, holding: boolean) {
+    const e = $('#orders');
+    if (e.textContent !== text) e.textContent = text;
+    e.classList.toggle('hold', holding);
+  }
+
   say(text: string, tone: 'good' | 'bad' | 'plain' = 'plain') {
     const last = this.lines[this.lines.length - 1];
     if (last?.el.textContent === text) {

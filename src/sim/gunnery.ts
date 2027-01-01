@@ -216,7 +216,7 @@ export function serveSecondary(s: Ship, foes: Ship[], clear: (at: { x: number; z
     const want = best ? best.brg : s.heading + m.face;
     const off = wrap(want - state.bearing);
     state.bearing = wrap(state.bearing + clamp(off, -0.6 * dt, 0.6 * dt));
-    if (!best || state.timer > 0 || Math.abs(off) > 0.04 || !clear(best)) return;
+    if (!best || s.cmd.hold || state.timer > 0 || Math.abs(off) > 0.04 || !clear(best)) return;
     state.timer = m.reload * rng.range(0.85, 1.2);
     const out = forward(state.bearing);
     const across = starboard(state.bearing);

@@ -2,7 +2,7 @@ import { aimHigh, createCaptain } from './sim/ai';
 import { FLEET, MAX_ENEMIES, createBattle, entry, fleetOf, outcome, type Battle, type Outcome } from './sim/battle';
 import { TUNING, type AmmoId } from './sim/config';
 import { leadOn, masked, sideOf, solve } from './sim/gunnery';
-import { bearing, clamp } from './sim/math';
+import { bearing, clamp, forward } from './sim/math';
 import { loadedFrac, longArm, portsShut, pressure, type Ship } from './sim/ship';
 import { ERAS, SPECS, broadsideWeight, gunCount, type SpecId } from './sim/specs';
 import type { WorldEvent } from './sim/world';
@@ -37,8 +37,11 @@ const keys = new Set<string>();
 const mouse = { x: innerWidth / 2, y: innerHeight / 2 };
 /** Fingers on the sea (not on buttons), by pointer id. */
 const fingers = new Map<number, { x: number; y: number }>();
-/** Touch only: an aim point that travels with the enemy, as an offset from her. */
-let follow: { x: number; z: number } | null = null;
+/** The standing order to the guns. Laid on a ship, they stay with her; laid on open sea, they keep that bearing and range. */
+type Lay = { on: Ship; x: number; z: number } | { on: null; bearing: number; range: number };
+let laid: Lay | null = null;
+/** Touch only: where the finger is dragging the mark, before it lifts and gives the order. */
+let proposed: { x: number; y: number } | null = null;
 
 const newSeed = () => (Math.random() * 2 ** 31) | 0;
 
@@ -73,13 +76,17 @@ function startBattle() {
   dazed = false;
   bounced = { me: 0, foe: 0, told: false };
   ended = 0;
-  follow = touch ? { x: 0, z: 0 } : null;
+  laid = null;
+  proposed = null;
+  battle.player.cmd.stow = true;
+  setHold(false);
   scene.load(battle.world, battle.player);
   hud.load(battle.player, battle.enemies);
   setMode('battle');
   sound.start();
   const n = battle.enemies.length;
   hud.say(n > 1 ? `${n} sail in sight, the ${target.name} leading.` : `Sail in sight: the ${target.name}, ${target.spec.rate}.`);
+  hud.say(touch ? 'Tap a ship to lay the guns on her.' : 'Click a ship to lay the guns on her, then Space to fire.');
 }
 
 function setAmmo(a: AmmoId) {
@@ -89,6 +96,8 @@ function setAmmo(a: AmmoId) {
 function fire(rolling: boolean) {
   const { player } = battle;
   if (mode !== 'battle' || paused || player.status !== 'fighting') return;
+  if (!laid) return hud.say(touch ? 'The guns aren’t laid. Tap a target first.' : 'The guns aren’t laid. Click a target first.');
+  if (player.cmd.hold) return hud.say(touch ? 'Holding fire. Tap Hold again to open fire.' : 'Holding fire. Press H to open fire.');
   const side = sideOf(player, player.cmd.aim);
   const name = side > 0 ? 'Starboard' : 'Port';
   if (!solve(player, side, player.cmd.aim, player.ammo).bears) hud.say(masked(player, bearing(player.cmd.aim.x - player.x, player.cmd.aim.z - player.z)) ? 'Pilot house is in the way. Turn her.' : player.spec.turrets.length ? 'Turret’s still swinging round.' : 'Guns won’t bear. Turn her.');
@@ -186,6 +195,8 @@ addEventListener('keydown', (e) => {
   const ammo = pick && battle.player.spec.ammo[+pick[1] - 1];
   if (ammo) setAmmo(ammo);
   if (e.code === 'KeyQ') nextTarget();
+  if (e.code === 'KeyE') layGuns(mouse.x, mouse.y);
+  if (e.code === 'KeyH') toggleHold();
   if (e.code === 'Space') fire(false);
   if (e.code === 'KeyF') fire(true);
 });
@@ -206,14 +217,13 @@ const canvas = $('#sea');
 canvas.addEventListener('pointerdown', (e) => {
   if (e.pointerType === 'touch') {
     fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (fingers.size === 1) aimByTouch(e);
+    // A second finger means a pinch, not an order.
+    proposed = fingers.size === 1 ? { x: e.clientX, y: e.clientY } : null;
     return;
   }
   mouse.x = e.clientX;
   mouse.y = e.clientY;
-  if (mode !== 'battle') return;
-  updateAim();
-  fire(e.button === 2 || e.shiftKey);
+  if (e.button === 0) layGuns(mouse.x, mouse.y);
 });
 addEventListener('contextmenu', (e) => e.preventDefault());
 const zoomBy = (k: number) => scene.zoomBy(k);
@@ -228,44 +238,82 @@ const nearestTo = (p: { x: number; z: number }, ships: Ship[]) => {
   return ships.reduce<Ship | null>((a, b) => (!a || d(b) < d(a) ? b : a), null);
 };
 
+/** Turns the standing order into a point for the guns to aim at, as both ships move. */
 function updateAim() {
   const { player } = battle;
   const left = fightingEnemies();
-  const far = longArm(player.spec);
-  if (touch) {
-    // Once she's beaten, the guns go to the nearest of her friends.
-    if (target.status !== 'fighting' && left.length) {
-      target = nearestTo(far ? target : player, left)!;
-      if (follow) follow = { x: 0, z: 0 };
-    }
-    // A battleship's fire control works out the lead. Everyone else judges it by eye.
-    const at = far ? leadOn(player, target, player.ammo) : target;
-    player.cmd.aim = follow ? { x: at.x + follow.x, z: at.z + follow.z } : scene.pick(mouse.x, mouse.y);
-    return;
+  if (target.status !== 'fighting' && left.length) target = nearestTo(longArm(player.spec) ? target : player, left)!;
+  if (laid?.on && laid.on.status !== 'fighting') {
+    // She's beaten. Leave the guns pointing where they are until told otherwise.
+    const { aim } = player.cmd;
+    laid = { on: null, bearing: bearing(aim.x - player.x, aim.z - player.z), range: Math.hypot(aim.x - player.x, aim.z - player.z) };
+    if (left.length) hud.say('She’s beaten. Guns await a new target.');
   }
-  const aim = (player.cmd.aim = scene.pick(mouse.x, mouse.y));
-  if (far && target.status !== 'fighting' && left.length) target = nearestTo(target, left)!;
-  const near = nearestTo(aim, left);
-  // In the target view, a near thing is only a near thing.
-  if (!near || near === target || scene.inSpot(mouse.x, mouse.y)) return;
-  // Pointing at a ship picks her out. Otherwise stay with the last one.
-  if (target.status !== 'fighting' || Math.hypot(near.x - aim.x, near.z - aim.z) < scene.reach) target = near;
+  player.cmd.stow = !laid;
+  if (!laid) {
+    const f = forward(player.heading);
+    player.cmd.aim = { x: player.x + f.x * 200, z: player.z + f.z * 200 };
+  } else if (laid.on) {
+    const at = trackOf(laid.on);
+    player.cmd.aim = { x: at.x + laid.x, z: at.z + laid.z, y: aimHigh(laid.on, player.ammo) };
+  } else {
+    const f = forward(laid.bearing);
+    player.cmd.aim = { x: player.x + f.x * laid.range, z: player.z + f.z * laid.range };
+  }
 }
 
-/** Steering takes a thumb, so an aim point laid near an enemy stays with her. You still judge the lead. */
-function aimByTouch(e: PointerEvent) {
-  mouse.x = e.clientX;
-  mouse.y = e.clientY;
+/** A battleship's fire control works out the lead. Everyone else judges it by eye. */
+const trackOf = (foe: Ship) => (longArm(battle.player.spec) ? leadOn(battle.player, foe, battle.player.ammo) : foe);
+
+/** Gives the order: lay the guns on whatever is at this spot on the screen. */
+function layGuns(x: number, y: number) {
+  const { player } = battle;
+  if (mode !== 'battle' || paused || player.status !== 'fighting') return;
+  const p = scene.pick(x, y);
+  const inSpot = scene.inSpot(x, y) && target.status === 'fighting';
+  const gap = (a: { x: number; z: number }) => Math.hypot(a.x - p.x, a.z - p.z);
+  const foe = inSpot ? target : nearestTo(p, fightingEnemies());
+  const at = foe && trackOf(foe);
+  if (foe && at && (inSpot || Math.min(gap(foe), gap(at)) < scene.reach)) {
+    target = foe;
+    // Picking out the ship or her gold diamond is enough for fire control. Anywhere else is your own correction.
+    const sure = longArm(player.spec) && Math.min(gap(foe), gap(at)) < 40 + foe.spec.length / 2;
+    laid = { on: foe, x: sure ? 0 : p.x - at.x, z: sure ? 0 : p.z - at.z };
+  } else laid = { on: null, bearing: bearing(p.x - player.x, p.z - player.z), range: gap(player) };
+  updateAim();
+}
+
+function setHold(on: boolean) {
+  battle.player.cmd.hold = on;
+  $('#hold').setAttribute('aria-pressed', String(on));
+}
+function toggleHold() {
+  if (mode !== 'battle' || paused || battle.player.status !== 'fighting') return;
+  const on = !battle.player.cmd.hold;
+  setHold(on);
+  hud.say(on ? 'Hold your fire!' : 'Free to fire.');
+}
+
+/** What the guns have been told, and how far they've got with it. */
+function showOrders() {
+  const { player } = battle;
+  const { aim, hold } = player.cmd;
+  const up = mode === 'battle' && !!laid;
+  scene.showLaid(up ? aim : null, up && proposed ? scene.pick(proposed.x, proposed.y) : null);
   if (mode !== 'battle') return;
-  const p = scene.pick(mouse.x, mouse.y);
-  if (scene.inSpot(mouse.x, mouse.y)) {
-    follow = { x: p.x - target.x, z: p.z - target.z };
-    return;
+  let state = 'Guns not laid';
+  if (laid) {
+    const side = sideOf(player, aim);
+    const turrets = player.spec.turrets.length > 0;
+    const on = laid.on ? `On ${laid.on.name}` : 'On a bearing';
+    const blocked = masked(player, bearing(aim.x - player.x, aim.z - player.z));
+    const all = player.spec.turrets.length;
+    const bear = player.spec.turrets.filter((_, i) => solve(player, side, aim, player.ammo, i).bears).length;
+    const ready = all > 1 && bear < all ? `${bear} of ${all} turrets bear` : 'ready';
+    const doing = !solve(player, side, aim, player.ammo).bears ? (turrets && !blocked ? 'training' : 'won’t bear') : loadedFrac(player, side) > 0 ? ready : 'loading';
+    state = `${on}: ${doing}`;
   }
-  const near = nearestTo(p, fightingEnemies()) ?? target;
-  const off = { x: p.x - near.x, z: p.z - near.z };
-  follow = Math.hypot(off.x, off.z) < scene.reach ? off : null;
-  if (follow) target = near;
+  hud.orders(hold ? `Holding fire. ${state}` : state, !!hold);
 }
 
 /** Steps through the enemies still fighting, nearest first. */
@@ -276,7 +324,6 @@ function nextTarget() {
   const left = fightingEnemies().sort((a, b) => d(a) - d(b));
   if (!left.length) return;
   target = left[(left.indexOf(target) + 1) % left.length];
-  follow = { x: 0, z: 0 };
 }
 
 function dragSea(e: PointerEvent) {
@@ -290,9 +337,15 @@ function dragSea(e: PointerEvent) {
   f.x = e.clientX;
   f.y = e.clientY;
   if (before) zoomBy(before / spread());
-  else if (fingers.size === 1) aimByTouch(e);
+  else if (proposed) proposed = { x: e.clientX, y: e.clientY };
 }
-for (const type of ['pointerup', 'pointercancel'] as const) addEventListener(type, (e) => fingers.delete(e.pointerId));
+for (const type of ['pointerup', 'pointercancel'] as const)
+  addEventListener(type, (e) => {
+    if (!fingers.delete(e.pointerId)) return;
+    // Lifting the finger gives the order.
+    if (proposed && type === 'pointerup') layGuns(proposed.x, proposed.y);
+    proposed = null;
+  });
 // Stop Safari zooming the page itself.
 addEventListener('gesturestart', (e) => e.preventDefault());
 
@@ -322,6 +375,7 @@ onPress('#less', () => trim(-1));
 onPress('#broadside', () => fire(false));
 onPress('#rolling', () => fire(true));
 $('#foe').addEventListener('pointerdown', () => touch && nextTarget());
+onPress('#hold', toggleHold);
 $('#pause').onclick = () => setPaused(true);
 $('#resume').onclick = () => setPaused(false);
 $('#mute').onclick = toggleSound;
@@ -449,7 +503,6 @@ function frame(now: number) {
     const held = (...codes: string[]) => (codes.some((c) => keys.has(c)) ? 1 : 0);
     player.cmd.helm = held('KeyD', 'ArrowRight') - held('KeyA', 'ArrowLeft');
     updateAim();
-    player.cmd.aim.y = aimHigh(target, player.ammo);
   }
   for (owed += simDt; owed >= TUNING.dt; owed -= TUNING.dt) world.step();
   const events = world.events;
@@ -462,7 +515,8 @@ function frame(now: number) {
     hud.track(target, (e) => scene.project(e.x, e.z), player);
   }
   showSpot();
-  const fighting = mode === 'battle' && player.status === 'fighting' && !ended;
+  showOrders();
+  const fighting = mode === 'battle' && player.status === 'fighting' && !ended && !!laid;
   const side = sideOf(player, player.cmd.aim);
   scene.showAim(fighting ? player : null, side, fighting ? solve(player, side, player.cmd.aim, player.ammo) : null, player.ammo, loadedFrac(player, side));
   scene.render(world, player, target.status === 'sunk' ? null : target, simDt, dt);

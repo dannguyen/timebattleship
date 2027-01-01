@@ -47,6 +47,9 @@ export class Scene {
   private spotFocus = new THREE.Vector3();
   private spot: DOMRect | null = null;
   private lead: THREE.Mesh;
+  /** Where the guns have been ordered to point, and where a finger is about to order them. */
+  private laid = cross(0.95);
+  private proposal = cross(0.5);
   private scene = new THREE.Scene();
   private sun = new THREE.DirectionalLight(0xffe2b8, 3.1);
   private ocean = new Ocean();
@@ -98,7 +101,7 @@ export class Scene {
       new THREE.MeshBasicMaterial({ color: 0xe3a53c, transparent: true, opacity: 0.95, depthTest: false, side: THREE.DoubleSide }),
     );
     this.lead.renderOrder = 3;
-    this.scene.add(this.lead);
+    this.scene.add(this.lead, this.laid, this.proposal);
     this.resize();
     addEventListener('resize', () => this.resize());
   }
@@ -159,6 +162,13 @@ export class Scene {
   showLead(at: { x: number; z: number } | null) {
     this.lead.visible = !!at;
     if (at) this.lead.position.set(at.x, 1, at.z);
+  }
+
+  showLaid(at: { x: number; z: number } | null, next: { x: number; z: number } | null) {
+    for (const [o, p] of [[this.laid, at], [this.proposal, next]] as const) {
+      o.visible = !!p;
+      if (p) o.position.set(p.x, 1, p.z);
+    }
   }
 
   /** Where a screen point meets the sea, through whichever view it is in. */
@@ -539,6 +549,7 @@ export class Scene {
     }
     // The marker stays the same size on the screen it is likeliest to be read from.
     this.lead.scale.setScalar(this.spot ? 9 : Math.max(7, this.zoomNow * 0.009));
+    for (const o of [this.laid, this.proposal]) o.scale.setScalar(this.spot ? 20 : Math.max(9, this.zoomNow * 0.02));
     if (simDt > 0) this.wakes(world, simDt);
     const wx = -Math.sin(world.wind.from) * 7 * world.wind.strength;
     const wz = Math.cos(world.wind.from) * 7 * world.wind.strength;
@@ -584,6 +595,22 @@ export class Scene {
 
 /** How much bigger than a shell gun's its flash, splash and burst should look. */
 const bulk = (weight: number) => clamp(Math.cbrt(weight / 103) * 1.15, 1, 3.6);
+
+/** Four ticks round an open middle. */
+function cross(opacity: number) {
+  const g = new THREE.BufferGeometry();
+  const p: number[] = [];
+  for (const [x, z] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+    const [a, b, w] = [0.35, 1, 0.07];
+    const at = (r: number, k: number) => [x * r - z * k, 0, z * r + x * k];
+    p.push(...at(a, -w), ...at(b, -w), ...at(b, w), ...at(a, -w), ...at(b, w), ...at(a, w));
+  }
+  g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity, depthTest: false, depthWrite: false, side: THREE.DoubleSide }));
+  m.renderOrder = 4;
+  m.visible = false;
+  return m;
+}
 
 /** The firing arc, and an ellipse where the broadside would fall if fired now. It slides in and out with the roll. */
 class AimOverlay {

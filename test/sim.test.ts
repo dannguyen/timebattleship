@@ -416,6 +416,34 @@ describe('the fleet', () => {
     expect(s.flood).toBeGreaterThan(0.03);
     expect(s.flood).toBeLessThanOrEqual(0.2);
   });
+  it('holds fire with every gun, and stops a ripple already going', () => {
+    const count = (own: 'yamato' | 'victory', hold: 'never' | 'always' | 'midway') => {
+      const world = new World(5);
+      const me = createShip(1, 0, 'me', SPECS[own], { x: 0, z: 0, heading: 0 }, world.rng);
+      const foe = createShip(2, 1, 'foe', SPECS.victory, { x: 250, z: 0, heading: 0 }, world.rng);
+      world.add(me);
+      world.add(foe);
+      for (const g of me.guns[1]) g.timer = 0;
+      me.cmd.sail = foe.cmd.sail = 0;
+      me.cmd.aim = { x: 250, z: 0 };
+      me.cmd.hold = hold === 'always';
+      let fired = 0;
+      for (let i = 0; i < 60 * 30; i++) {
+        if (i === 60 * 20) me.cmd.fire = { side: 1, rolling: true };
+        if (i === 60 * 21 && hold === 'midway') me.cmd.hold = true;
+        world.step();
+        for (const e of world.events) if (e.type === 'gun' && e.ship === me) fired++;
+        world.events = [];
+      }
+      return fired;
+    };
+    for (const own of ['yamato', 'victory'] as const) {
+      expect(count(own, 'never')).toBeGreaterThan(0);
+      expect(count(own, 'always')).toBe(0);
+    }
+    expect(count('victory', 'midway')).toBeGreaterThan(0);
+    expect(count('victory', 'midway')).toBeLessThan(count('victory', 'never'));
+  });
   it('keeps turrets from swinging through the upperworks', () => {
     const s = make('yamato', 0);
     const settle = (deg: number) => {

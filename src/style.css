@@ -745,7 +745,7 @@ b small {
     display: block;
   }
   .touching #log {
-    top: calc(var(--t) + 288px);
+    top: calc(var(--t) + 342px);
     width: 88vw;
   }
 }
@@ -795,4 +795,19 @@ b small {
   padding: 5px 4px;
   font-size: 14px;
   white-space: nowrap;
+}
+
+#orders {
+  display: block;
+  margin-top: 6px;
+  font-size: 14px;
+}
+#hud #orders.hold {
+  color: #ff9d83;
+}
+.touching #hud #hold[aria-pressed='true'] {
+  background: #b93a2a;
+}
+.touching #hud #orders {
+  font-size: 13px;
 }

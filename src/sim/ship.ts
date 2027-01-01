@@ -42,6 +42,10 @@ export interface Command {
   /** With a height, when there is something better to hit than the waterline. */
   aim: { x: number; z: number; y?: number };
   fire: { side: Side; rolling: boolean } | null;
+  /** Hold fire: nothing goes off, the small mounts included, and a ripple in progress stops. */
+  hold?: boolean;
+  /** No order given yet, so turrets stay fore and aft. */
+  stow?: boolean;
 }
 
 export interface Ship {
@@ -291,7 +295,8 @@ export function workShip(s: Ship, dt: number) {
   if (s.status === 'fighting')
     s.spec.turrets.forEach((t, i) => {
       const at = turretAt(s, i);
-      const want = Math.atan2(s.cmd.aim.x - at.x, at.z - s.cmd.aim.z);
+      const stowed = s.heading + (t.stops ? t.blindAt + Math.PI : 0);
+      const want = s.cmd.stow ? stowed : Math.atan2(s.cmd.aim.x - at.x, at.z - s.cmd.aim.z);
       const most = t.turn * dt;
       if (!t.stops) {
         s.turrets[i] = wrap(s.turrets[i] + clamp(wrap(want - s.turrets[i]), -most, most));

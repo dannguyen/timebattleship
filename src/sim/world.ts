@@ -97,6 +97,10 @@ export class World {
   }
 
   private fight(ship: Ship, dt: number) {
+    if (ship.cmd.hold) {
+      ship.cmd.fire = null;
+      for (const side of [-1, 1] as const) for (const g of ship.guns[side]) g.fuse = null;
+    }
     if (ship.cmd.fire) {
       orderFire(ship, ship.cmd.fire.side, ship.cmd.fire.rolling, this.rng);
       ship.cmd.fire = null;
