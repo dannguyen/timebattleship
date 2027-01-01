@@ -7,7 +7,7 @@ import { World, type Controller } from './world';
 
 export interface Entry {
   id: SpecId;
-  /** Her name under your colours, and under the enemy's. Invented, except for Perry's squadron and the monitors. */
+  /** Her name under your colours, and under the enemy's. Invented, except for Nelson's ships, Perry's squadron and the monitors. */
   names: [string, string];
   blurb: string;
   /** How much an enemy crew will take before striking. */
@@ -65,6 +65,20 @@ export const FLEET: Entry[] = [
     blurb: 'Fast, weatherly and crisp in her gunnery. The all-rounder.',
     stubbornness: 0.95,
     ai: { aimError: 0.06, reaction: 0.8, preferRange: 115 },
+  },
+  {
+    id: 'agamemnon',
+    names: ['Agamemnon', 'San Leandro'],
+    blurb: 'Nelson’s favourite, which her crew called Eggs-and-Bacon. Light for the line, but quick for it, and she handles more like a frigate.',
+    stubbornness: 1,
+    ai: { aimError: 0.05, reaction: 0.7, preferRange: 110 },
+  },
+  {
+    id: 'victory',
+    names: ['Victory', 'Santa Ana'],
+    blurb: 'Nelson’s flagship at Trafalgar. Three decks of fast, well-drilled guns and a 68-pounder carronade each side. Cross a stern with her.',
+    stubbornness: 1.05,
+    ai: { aimError: 0.05, reaction: 0.7, preferRange: 105 },
   },
   {
     id: 'heavy',

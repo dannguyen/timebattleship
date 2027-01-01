@@ -122,7 +122,7 @@ function buildHull(spec: ShipSpec, liv: Livery): THREE.BufferGeometry {
   // Gun ports: dark squares set just proud of the stripe.
   for (const deck of spec.decks.filter((k) => !k.pivot))
     for (let i = 0; i < deck.guns; i++) {
-      const f = L * (deck.from + ((deck.to - deck.from) * i) / (deck.guns - 1));
+      const f = L * (deck.from + ((deck.to - deck.from) * i) / Math.max(1, deck.guns - 1));
       const size = deck.y > d ? 0.7 : 0.95;
       const out = halfWidth(spec, f) * (deck.y > d ? 0.95 : 1);
       for (const s of [1, -1]) parts.push(box(0.16, size, size, s * out, lift(spec, deck.y, f), -f, '#14110f'));
@@ -153,7 +153,7 @@ function buildHull(spec: ShipSpec, liv: Livery): THREE.BufferGeometry {
   // Pivot guns stand on a turntable on the centreline.
   for (const k of spec.decks.filter((q) => q.pivot))
     for (let i = 0; i < k.guns; i++) {
-      const f = L * (k.from + ((k.to - k.from) * i) / (k.guns - 1));
+      const f = L * (k.from + ((k.to - k.from) * i) / Math.max(1, k.guns - 1));
       parts.push(paint(new THREE.CylinderGeometry(2.1, 2.1, 0.3, 16).translate(0, at(f) + 0.15, -f), '#4a4038'));
     }
   for (const f of spec.steam ? [L * 0.18] : [L * 0.18, L * 0.08, -L * 0.14]) parts.push(box(3, 0.45, 2.6, 0, at(f) + 0.2, -f, '#5d4630'));

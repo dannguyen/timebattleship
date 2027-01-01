@@ -175,6 +175,22 @@ export const SPECS = {
     crew: 260, maxSpeed: 12, turnRate: 0.145, reload: 22, ignition: 0.28, toughness: 1,
     mastHeight: 46,
   }),
+  /*
+   * Two of Nelson's, both as they fought at Trafalgar. Hull, crew and guns are the
+   * real ships'. British crews of the time were known for quick, steady gunnery.
+   */
+  agamemnon: ship({
+    id: 'agamemnon', rate: '64-gun ship of the line', year: 1805, length: 49, beam: 13.5, deckHeight: 6.9,
+    decks: [row(13, 2.5, 24, 0.32, -0.42), row(13, 4.9, 18, 0.33, -0.43), row(5, 7.6, 4, -0.1, -0.42), row(1, 7.6, 9, 0.3)],
+    crew: 500, maxSpeed: 11.4, turnRate: 0.145, reload: 23, ignition: 0.25, toughness: 1.4, scatter: 0.9,
+    mastHeight: 53,
+  }),
+  victory: ship({
+    id: 'victory', rate: '104-gun ship of the line', year: 1805, length: 57, beam: 15.8, deckHeight: 8.8,
+    decks: [row(15, 2.4, 32, 0.33, -0.43), row(14, 4.7, 24, 0.32, -0.42), row(15, 7, 12, 0.33, -0.43), row(7, 9.5, 12, -0.12, -0.43), row(1, 9.5, 68, 0.3)],
+    crew: 850, maxSpeed: 10.8, turnRate: 0.118, reload: 26, ignition: 0.25, toughness: 2.1, scatter: 0.9,
+    mastHeight: 62,
+  }),
   heavy: ship({
     id: 'heavy', rate: '48-gun heavy frigate', year: 1812, length: 56, beam: 13.8, deckHeight: 6.8,
     decks: [row(24, 4, 24)],

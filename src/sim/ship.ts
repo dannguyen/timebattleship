@@ -101,7 +101,7 @@ export function createShip(
   const battery = (): Gun[] =>
     spec.decks.flatMap((d, deck) =>
       Array.from({ length: d.guns }, (_, i) => ({
-        f: spec.length * (d.from + ((d.to - d.from) * i) / (d.guns - 1)),
+        f: spec.length * (d.from + ((d.to - d.from) * i) / Math.max(1, d.guns - 1)),
         y: d.y,
         shot: d.shot,
         deck,
