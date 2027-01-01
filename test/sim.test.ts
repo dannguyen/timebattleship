@@ -139,8 +139,8 @@ describe('damage', () => {
       const s = ship(0);
       const shot: Shot =
         from === 'side'
-          ? { owner: 9, ammo: 'round', weight: 18, era: 2, shell: false, x: -5.5, y: 3, z: rng.range(-12, 12), vx: 130, vy: 0, vz: 0, travelled: 100, dead: false }
-          : { owner: 9, ammo: 'round', weight: 18, era: 2, shell: false, x: rng.range(-3, 3), y: 3, z: 23.5, vx: 0, vy: 0, vz: -130, travelled: 100, dead: false };
+          ? { owner: 9, ammo: 'round', weight: 18, shell: false, x: -5.5, y: 3, z: rng.range(-12, 12), vx: 130, vy: 0, vz: 0, travelled: 100, dead: false }
+          : { owner: 9, ammo: 'round', weight: 18, shell: false, x: rng.range(-3, 3), y: 3, z: 23.5, vx: 0, vy: 0, vz: -130, travelled: 100, dead: false };
       strikeShip(s, shot, 1 / 60, rng);
       dead += s.spec.crew - s.crew;
     }
@@ -242,19 +242,19 @@ describe('the fleet', () => {
     };
     expect(spread('frigate32')).toBeGreaterThan(spread('frigate') * 2);
   });
-  it('lets a newer gun do far more harm than an older one to the same target', () => {
-    const harm = (era: number, target: keyof typeof SPECS) => {
+  it('wrecks a ship with a few heavy shells that would shrug off solid shot', () => {
+    const harm = (shell: boolean, weight: number) => {
       const rng = new Rng(4);
       let n = 0;
-      for (let i = 0; i < 200; i++) {
-        const s = make(target, 0);
-        strikeShip(s, { owner: 9, ammo: 'round', weight: 18, era, shell: false, x: -4.6, y: 3, z: rng.range(-9, 9), vx: 130, vy: 0, vz: 0, travelled: 100, dead: false }, 1 / 60, rng);
+      for (let i = 0; i < 100; i++) {
+        const s = make('threedecker', 0);
+        strikeShip(s, { owner: 9, ammo: 'round', weight, shell, x: -6.5, y: 3, z: rng.range(-9, 9), vx: 130, vy: 0, vz: 0, travelled: 300, dead: false }, 1 / 60, rng);
         n += 1 - s.hull;
       }
       return n;
     };
-    expect(harm(2, 'frigate32')).toBeGreaterThan(harm(1, 'frigate32') * 1.5);
-    expect(harm(1, 'frigate')).toBeLessThan(harm(2, 'frigate') * 0.7);
+    expect(harm(true, 103)).toBeGreaterThan(harm(false, 103) * 2);
+    expect(harm(true, 103)).toBeGreaterThan(harm(true, 51) * 1.5);
   });
 
   const holding = (s: Ship, h: number) => () => (s.cmd.helm = Math.max(-1, Math.min(1, wrap(h - s.heading) * 4)));
@@ -295,7 +295,7 @@ describe('the fleet', () => {
       const s = make('frigate', 0);
       const rng = new Rng(2);
       for (let i = 0; i < 6; i++)
-        strikeShip(s, { owner: 9, ammo: 'round', weight: 51, era: 2, shell, x: -5.5, y: 3, z: i * 3 - 8, vx: 130, vy: 0, vz: 0, travelled: 80, dead: false }, 1 / 60, rng);
+        strikeShip(s, { owner: 9, ammo: 'round', weight: 51, shell, x: -5.5, y: 3, z: i * 3 - 8, vx: 130, vy: 0, vz: 0, travelled: 80, dead: false }, 1 / 60, rng);
       return s;
     };
     expect(burn(false).fire).toBe(0);

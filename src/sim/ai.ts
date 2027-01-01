@@ -81,7 +81,7 @@ export function createCaptain(opts: AiOptions): Controller {
     steer(me, plan);
     const foul = Math.abs(windAngle(me.heading, world.wind)) < noGo(me.spec);
     // A steamer furls for action and only sets canvas to run down a fair wind.
-    if (underSteam(me)) me.cmd.sail = (fleeing || dist > 260) && !foul ? 3 : 2;
+    if (underSteam(me)) me.cmd.sail = (fleeing || dist > Math.max(260, prefer + 120)) && !foul ? 3 : 2;
     else me.cmd.sail = fleeing || dist > 260 || foul ? 3 : 2;
 
     ammoIn -= dt;
@@ -101,7 +101,7 @@ export function createCaptain(opts: AiOptions): Controller {
 
     const side: Side = offBeam(me, 1, lead) ** 2 < offBeam(me, -1, lead) ** 2 ? 1 : -1;
     const sol = solve(me, side, me.cmd.aim, me.ammo);
-    const inReach = r < maxRange(me.ammo) * (me.ammo === 'round' ? 0.62 : 0.8);
+    const inReach = r < maxRange(me.ammo) * (me.ammo === 'round' ? (isLong(prefer) ? 0.9 : 0.62) : 0.8);
     const ready = loadedFrac(me, side);
     const live = me.guns[side].filter((g) => g.alive).length / me.guns[side].length;
     const raking = Math.abs(Math.cos(bearing(me.x - foe.x, me.z - foe.z) - foe.heading)) > 0.8;
@@ -156,6 +156,9 @@ function choosePlan(world: World, me: Ship, foe: Ship, fleeing: boolean, prefer:
   return best!;
 }
 
+/** A captain who means to fight from far off values long shots that others would hold. */
+const isLong = (prefer: number) => prefer > 200;
+
 /** Plays one course forward against a foe who carries on as she is, and scores it. */
 function imagine(world: World, me: Ship, foe: Ship, heading: number, turn: Side, fleeing: boolean, prefer: number): number {
   const wind = world.wind;
@@ -201,7 +204,8 @@ function imagine(world: World, me: Ship, foe: Ship, heading: number, turn: Side,
     const bowOn = Math.abs(back) < 0.5 ? 0.9 : 0;
     const bears = Math.abs(Math.sin(rel)) > 0.86;
     const loaded = readyBy(me, rel > 0 ? 1 : -1, t);
-    const shot = bears ? close * loaded * (1 + sternOn + bowOn) : 0;
+    const mine = isLong(prefer) ? clamp(1.25 - r / 700, 0, 1) : close;
+    const shot = bears ? mine * loaded * (1 + sternOn + bowOn) : 0;
     const underFire = Math.abs(Math.sin(back)) > 0.86 ? close * readyBy(foe, back > 0 ? 1 : -1, t) : 0;
     const exposed = Math.abs(rel) > 2.5 ? 1.6 : Math.abs(rel) < 0.5 ? 1 : 0.35;
 
@@ -210,7 +214,7 @@ function imagine(world: World, me: Ship, foe: Ship, heading: number, turn: Side,
     } else {
       now += shot * 1.5 - underFire * exposed * 0.7;
       // Keeps rising with distance, or ships that overshoot would never turn back.
-      now -= Math.min(1.6, Math.abs(r - prefer) / 190) + Math.max(0, r - 350) / 250;
+      now -= Math.min(1.6, Math.abs(r - prefer) / 190) + Math.max(0, r - Math.max(350, prefer + 80)) / 250;
       const gauge = (-dx * Math.sin(wind.from) + dz * Math.cos(wind.from)) / Math.max(r, 1);
       now += gauge * 0.18;
     }

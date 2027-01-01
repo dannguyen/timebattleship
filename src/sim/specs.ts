@@ -33,7 +33,7 @@ export interface SteamSpec {
   funnelF: number;
 }
 
-/** Technology tiers. Each step ahead multiplies the harm a ship does; see TUNING.damage.eraEdge. */
+/** For grouping and paintwork only. A newer ship wins through her guns, shells, aim and engines. */
 export const ERAS = { 1: '18th century', 2: 'Early 19th century', 3: 'Perry’s Black Ships' } as const;
 export type Era = keyof typeof ERAS;
 

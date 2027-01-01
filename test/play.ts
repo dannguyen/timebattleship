@@ -1,13 +1,13 @@
 import { expect, it } from 'vitest';
 import { createCaptain } from '../src/sim/ai';
-import { createBattle, outcome } from '../src/sim/battle';
+import { createBattle, entry, outcome } from '../src/sim/battle';
 import { inIrons } from '../src/sim/ship';
 import type { SpecId } from '../src/sim/specs';
 
 const LIMIT = 15 * 60;
 
 function play(own: SpecId, opponent: SpecId, seed: number) {
-  const b = createBattle(own, opponent, seed, createCaptain({ seed, aimError: 0.055, reaction: 0.8, preferRange: 115 }));
+  const b = createBattle(own, opponent, seed, createCaptain({ seed, aimError: 0.055, reaction: 0.8, preferRange: entry(own).ai.preferRange }));
   const n = { fired: 0, hits: 0, rakes: 0, masts: 0, irons: 0, range: 0, ticks: 0 };
   let result = outcome(b);
   while (!result && b.world.time < LIMIT) {

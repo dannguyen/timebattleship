@@ -9,8 +9,6 @@ export interface Shot {
   ammo: AmmoId;
   /** Weight of shot, in pounds. */
   weight: number;
-  /** Era of the ship that fired it. */
-  era: number;
   shell: boolean;
   x: number;
   y: number;
@@ -142,7 +140,6 @@ function discharge(s: Ship, side: Side, g: Gun, sol: Solution, rng: Rng): Shot[]
       owner: s.id,
       ammo: s.ammo,
       weight: g.shot,
-      era: s.spec.era,
       shell: g.shell && s.ammo === 'round',
       x,
       y: g.y,

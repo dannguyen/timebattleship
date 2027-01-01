@@ -68,12 +68,6 @@ export const TUNING = {
     rudderRepair: 0.008,
     casualtiesPerMetre: 0.088,
     gunKill: 0.08,
-    /**
-     * Deliberately unfair: each era a gun is ahead of its target multiplies the harm
-     * it does by this, and each era behind divides it. Newer ships should tear
-     * through older ones. 1 turns it off.
-     */
-    eraEdge: 1.7,
   },
 
   /** Under steam the sail orders become engine orders; canvas is only set on the last. */
@@ -88,11 +82,13 @@ export const TUNING = {
   },
 
   shell: {
-    hull: 2.2,
-    casualties: 5,
+    hull: 2.4,
+    casualties: 6,
     blastRadius: 5,
-    gunKill: 0.3,
+    gunKill: 0.35,
     fire: 0.075,
+    /** How steeply the burst grows with the weight of the shell. */
+    heft: 0.8,
   },
 
   /** Fire grows on its own and is beaten down by the crew; past the tipping point it wins. */

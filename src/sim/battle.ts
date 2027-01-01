@@ -78,7 +78,7 @@ export const FLEET: Entry[] = [
     names: ['Mississippi', 'Missouri'],
     blurb: 'Perry’s old favourite. Steams straight into the wind, and her Paixhans shells burst inside a ship and set her alight.',
     stubbornness: 0.95,
-    ai: { aimError: 0.05, reaction: 0.7, preferRange: 150 },
+    ai: { aimError: 0.05, reaction: 0.7, preferRange: 290 },
   },
   {
     id: 'saratoga',
@@ -90,9 +90,9 @@ export const FLEET: Entry[] = [
   {
     id: 'susquehanna',
     names: ['Susquehanna', 'Powhatan'],
-    blurb: 'Perry’s flagship at Edo Bay. Few guns but enormous ones, and three of them swing to either side. Mind her paddle wheels.',
+    blurb: 'Perry’s flagship at Edo Bay. Few guns but enormous ones, and three of them swing to either side. Keep your distance and shell them from beyond their reach.',
     stubbornness: 1,
-    ai: { aimError: 0.045, reaction: 0.6, preferRange: 155 },
+    ai: { aimError: 0.045, reaction: 0.6, preferRange: 310 },
   },
 ];
 
