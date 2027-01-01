@@ -1,0 +1,92 @@
+import { DEG } from './math';
+
+/**
+ * Every scale and time-compression knob. Distances are true to ship size, but
+ * ships sail about twice as fast, guns load about four times as fast, and shot
+ * flies about a third as fast as the real thing, so a fight fits on one screen
+ * and you can watch a broadside travel.
+ */
+export const TUNING = {
+  dt: 1 / 60,
+
+  sailing: {
+    /** Fraction of top speed by angle off the wind (degrees), for a square rig. */
+    polar: [
+      [0, -0.24],
+      [40, -0.14],
+      [54, 0.1],
+      [62, 0.42],
+      [72, 0.62],
+      [90, 0.82],
+      [120, 1.0],
+      [145, 0.97],
+      [180, 0.8],
+    ] as const,
+    noGo: 56 * DEG,
+    accelTau: 9,
+    decelTau: 15,
+    /** Share of canvas set at each sail order. */
+    levels: [0, 0.4, 0.72, 1] as const,
+    levelNames: ['Furled', 'Topsails', 'Easy sail', 'Full sail'] as const,
+    sailRate: 0.13,
+    rudderRate: 0.9,
+    yawTau: 1.6,
+    leeway: 0.9,
+    maxHeel: 8 * DEG,
+    rollAmp: 2.6 * DEG,
+    rollPeriod: 7,
+  },
+
+  gunnery: {
+    gravity: 14,
+    maxElevation: 11 * DEG,
+    minElevation: -4 * DEG,
+    /** How far guns can be trained either side of the beam. */
+    traverse: 32 * DEG,
+    /** Share of the ship's roll that gun crews fail to compensate for. */
+    rollError: 0.24,
+    sigmaElevation: 0.5 * DEG,
+    sigmaBearing: 1.0 * DEG,
+    /** A rolling broadside is laid gun by gun, so each gun shoots straighter. */
+    rollingAccuracy: 0.68,
+    rollingInterval: 0.2,
+    fullSpread: 0.28,
+    /** 0 = guns fire parallel, 1 = all guns converge on the aim point. */
+    convergence: 0.35,
+    /** Changing shot means drawing the charge: this share of a reload. */
+    swapCost: 0.3,
+  },
+
+  damage: {
+    hullPerHit: 0.0062,
+    leakPerHit: 0.00042,
+    floodFromHull: 0.006,
+    pumpRate: 0.0011,
+    leakRepair: 0.000016,
+    rudderRepair: 0.008,
+    casualtiesPerMetre: 0.088,
+    gunKill: 0.2,
+  },
+
+  /** Ships further apart than this lose contact and the action ends. */
+  contactRange: 1100,
+};
+
+export type AmmoId = 'round' | 'chain' | 'grape';
+
+export interface AmmoSpec {
+  id: AmmoId;
+  name: string;
+  use: string;
+  speed: number;
+  pellets: number;
+  spread: number;
+  /** Height above the water that gunners lay for. */
+  aimHeight: number;
+}
+
+export const AMMO: Record<AmmoId, AmmoSpec> = {
+  round: { id: 'round', name: 'Round shot', use: 'Hull, guns, waterline', speed: 130, pellets: 1, spread: 1, aimHeight: 2.6 },
+  chain: { id: 'chain', name: 'Chain shot', use: 'Masts and sails', speed: 102, pellets: 1, spread: 1.5, aimHeight: 15 },
+  grape: { id: 'grape', name: 'Grapeshot', use: 'Crew, at close range', speed: 88, pellets: 5, spread: 2.6, aimHeight: 5 },
+};

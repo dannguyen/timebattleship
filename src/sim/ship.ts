@@ -1,0 +1,239 @@
+import { AMMO, TUNING, type AmmoId } from './config';
+import { DEG, approach, clamp, curve, forward, starboard, wrap, type Rng } from './math';
+import type { ShipSpec } from './specs';
+
+export type Side = 1 | -1;
+export const SIDES: readonly Side[] = [-1, 1];
+
+export interface Gun {
+  f: number;
+  alive: boolean;
+  /** Seconds until loaded. */
+  timer: number;
+  /** Seconds until an ordered shot goes off, or null. */
+  fuse: number | null;
+  rolling: boolean;
+}
+
+export interface Mast {
+  hp: number;
+  sail: number;
+  standing: boolean;
+}
+
+export type Status = 'fighting' | 'struck' | 'sinking' | 'sunk';
+
+/** The only way anything, human or AI, controls a ship. */
+export interface Command {
+  /** -1 = hard to port, 1 = hard to starboard. */
+  helm: number;
+  /** Index into TUNING.sailing.levels. */
+  sail: number;
+  ammo: AmmoId;
+  aim: { x: number; z: number };
+  fire: { side: Side; rolling: boolean } | null;
+}
+
+export interface Ship {
+  id: number;
+  team: number;
+  name: string;
+  spec: ShipSpec;
+  cmd: Command;
+  status: Status;
+  x: number;
+  z: number;
+  heading: number;
+  speed: number;
+  yawRate: number;
+  rudder: number;
+  /** Share of canvas currently set, 0..1. */
+  sail: number;
+  /** Steady lean from the wind, positive = starboard side down. */
+  heel: number;
+  /** Oscillating roll from the swell, same sign as heel. */
+  roll: number;
+  rollPhase: number;
+  hull: number;
+  leak: number;
+  flood: number;
+  rudderHp: number;
+  masts: Mast[];
+  guns: Record<Side, Gun[]>;
+  ammo: AmmoId;
+  crew: number;
+  /** Resolve at which this crew gives up: bigger = more stubborn. */
+  stubbornness: number;
+  sinkTime: number;
+}
+
+export interface Wind {
+  from: number;
+  /** 1 = a fresh breeze. */
+  strength: number;
+}
+
+export function createShip(
+  id: number,
+  team: number,
+  name: string,
+  spec: ShipSpec,
+  at: { x: number; z: number; heading: number },
+  rng: Rng,
+): Ship {
+  const battery = (): Gun[] =>
+    Array.from({ length: spec.gunsPerSide }, (_, i) => ({
+      f: gunPosition(spec, i),
+      alive: true,
+      timer: 0,
+      fuse: null,
+      rolling: false,
+    }));
+  return {
+    id,
+    team,
+    name,
+    spec,
+    cmd: { helm: 0, sail: 2, ammo: 'round', aim: { x: at.x, z: at.z - 1 }, fire: null },
+    status: 'fighting',
+    ...at,
+    speed: spec.maxSpeed * 0.5,
+    yawRate: 0,
+    rudder: 0,
+    sail: TUNING.sailing.levels[2],
+    heel: 0,
+    roll: 0,
+    rollPhase: rng.range(0, 6),
+    hull: 1,
+    leak: 0,
+    flood: 0,
+    rudderHp: 1,
+    masts: spec.masts.map(() => ({ hp: 1, sail: 1, standing: true })),
+    guns: { [-1]: battery(), [1]: battery() } as Record<Side, Gun[]>,
+    ammo: 'round',
+    crew: spec.crew,
+    stubbornness: 1,
+    sinkTime: 0,
+  };
+}
+
+/** Guns are numbered from the bow aft. */
+export function gunPosition(spec: ShipSpec, i: number): number {
+  const front = spec.length * 0.31;
+  const back = -spec.length * 0.42;
+  return front + ((back - front) * i) / (spec.gunsPerSide - 1);
+}
+
+export const crewFrac = (s: Ship) => s.crew / s.spec.crew;
+
+/** Share of the ship's rig still pulling, 0..1. */
+export function rigFrac(s: Ship): number {
+  let sum = 0;
+  s.masts.forEach((m, i) => {
+    if (m.standing) sum += s.spec.masts[i].drive * (0.25 + 0.75 * m.sail);
+  });
+  return sum;
+}
+
+export const gunsAlive = (s: Ship) =>
+  (s.guns[1].filter((g) => g.alive).length + s.guns[-1].filter((g) => g.alive).length) / (s.spec.gunsPerSide * 2);
+
+export function loadedFrac(s: Ship, side: Side): number {
+  const guns = s.guns[side];
+  return guns.filter((g) => g.alive && g.timer <= 0 && g.fuse === null).length / guns.length;
+}
+
+/** How much punishment the crew has taken; they strike at `stubbornness`. */
+export function pressure(s: Ship): number {
+  const mastsLost = s.masts.filter((m) => !m.standing).length;
+  return (
+    (1 - crewFrac(s)) * 1.25 + (1 - s.hull) * 0.55 + mastsLost * 0.12 + (1 - gunsAlive(s)) * 0.45 + s.flood * 0.45
+  );
+}
+
+/** 1 = fresh, 0 = about to haul down the colours. */
+export const resolve = (s: Ship) => clamp(1 - pressure(s) / s.stubbornness, 0, 1);
+
+/** Signed angle from the bow to where the wind is coming from. Positive = wind over the starboard side. */
+export const windAngle = (heading: number, wind: Wind) => wrap(wind.from - heading);
+
+/** The speed a heading will eventually give. Shared with the AI's look-ahead. */
+export function targetSpeed(s: Ship, heading: number, sail: number, wind: Wind): number {
+  const off = Math.abs(windAngle(heading, wind)) / DEG;
+  const drive = curve(TUNING.sailing.polar, off);
+  const drag = (1 - 0.45 * s.flood) * (s.status === 'fighting' ? 1 : 0.4);
+  return s.spec.maxSpeed * drive * Math.pow(sail, 0.6) * rigFrac(s) * (0.6 + 0.4 * wind.strength) * drag;
+}
+
+/** Best turn rate available at a speed. */
+export function turnAuthority(s: Ship, speed: number): number {
+  const bite = clamp(Math.abs(speed) / (s.spec.maxSpeed * 0.5), 0.1, 1);
+  const rudder = 0.3 + 0.7 * s.rudderHp;
+  const heavy = 1 - 0.4 * s.flood;
+  return s.spec.turnRate * bite * rudder * heavy;
+}
+
+export const speedTau = (speed: number, target: number) =>
+  target > speed ? TUNING.sailing.accelTau : TUNING.sailing.decelTau;
+
+export const inIrons = (s: Ship, wind: Wind) =>
+  Math.abs(windAngle(s.heading, wind)) < TUNING.sailing.noGo && s.speed < s.spec.maxSpeed * 0.16 && s.sail > 0.1;
+
+export function sailShip(s: Ship, wind: Wind, dt: number) {
+  const T = TUNING.sailing;
+  const fighting = s.status === 'fighting';
+  const helm = fighting ? clamp(s.cmd.helm, -1, 1) : 0;
+  const wantSail = fighting ? T.levels[s.cmd.sail] : 0;
+
+  s.sail = approach(s.sail, wantSail, T.sailRate * (0.35 + 0.65 * crewFrac(s)) * dt);
+  s.rudder = approach(s.rudder, helm, T.rudderRate * dt);
+
+  const target = targetSpeed(s, s.heading, s.sail, wind);
+  s.speed += ((target - s.speed) / speedTau(s.speed, target)) * dt;
+
+  // The helmsman reverses the wheel when making sternway, so helm always means "turn this way".
+  let yaw = s.rudder * turnAuthority(s, s.speed);
+  // Pointing too near the wind, the headsails push the bow off to whichever side it already leans.
+  const off = windAngle(s.heading, wind);
+  if (Math.abs(off) < T.noGo) {
+    const foreRig = s.masts[0].standing ? s.masts[0].sail : 0;
+    yaw -= Math.sign(off) * 0.02 * s.sail * foreRig * wind.strength;
+  }
+  s.yawRate += ((yaw - s.yawRate) / T.yawTau) * dt;
+  s.heading = wrap(s.heading + s.yawRate * dt);
+
+  const fwd = forward(s.heading);
+  const stb = starboard(s.heading);
+  const beamWind = -Math.sin(off); // positive = blowing towards starboard
+  const drift = beamWind * T.leeway * wind.strength * (0.3 + 0.7 * s.sail);
+  s.x += (fwd.x * s.speed + stb.x * drift) * dt;
+  s.z += (fwd.z * s.speed + stb.z * drift) * dt;
+
+  const heel = beamWind * T.maxHeel * s.sail * rigFrac(s) * wind.strength + s.yawRate * -0.25;
+  s.heel += (heel - s.heel) * clamp(dt / 1.8, 0, 1);
+  s.rollPhase += (dt * Math.PI * 2) / T.rollPeriod;
+  s.roll = Math.sin(s.rollPhase) * T.rollAmp * (0.75 + 0.25 * Math.sin(s.rollPhase * 0.37));
+}
+
+export function workShip(s: Ship, dt: number) {
+  const hands = crewFrac(s);
+  if (s.cmd.ammo !== s.ammo && s.status === 'fighting') {
+    s.ammo = s.cmd.ammo;
+    for (const side of SIDES)
+      for (const g of s.guns[side]) {
+        g.fuse = null;
+        g.timer = Math.max(g.timer, s.spec.reload * TUNING.gunnery.swapCost);
+      }
+  }
+  const loading = 0.3 + 0.7 * hands;
+  for (const side of SIDES) for (const g of s.guns[side]) if (g.timer > 0) g.timer -= dt * loading;
+
+  const D = TUNING.damage;
+  s.leak = Math.max(0, s.leak - D.leakRepair * hands * dt * 10);
+  const inflow = s.leak + (s.hull < 0.25 ? (0.25 - s.hull) * D.floodFromHull * 4 : 0);
+  s.flood = clamp(s.flood + (inflow - D.pumpRate * hands) * dt, 0, 1);
+  if (s.rudderHp < 0.6) s.rudderHp = Math.min(0.6, s.rudderHp + D.rudderRepair * hands * dt);
+}
+
+export const maxRange = (ammo: AmmoId) =>
+  (AMMO[ammo].speed ** 2 * Math.sin(2 * TUNING.gunnery.maxElevation)) / TUNING.gunnery.gravity;
