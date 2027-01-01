@@ -58,7 +58,8 @@ export interface Solution {
 export function solve(s: Ship, side: Side, aim: { x: number; z: number }, ammo: AmmoId): Solution {
   const a = AMMO[ammo];
   const off = offBeam(s, side, aim);
-  const brg = s.heading + (side * Math.PI) / 2 + clamp(off, -G.traverse, G.traverse);
+  const wantBrg = bearing(aim.x - s.x, aim.z - s.z);
+  const brg = s.spec.turret ? s.turret : s.heading + (side * Math.PI) / 2 + clamp(off, -G.traverse, G.traverse);
   const range = Math.max(15, Math.hypot(aim.x - s.x, aim.z - s.z));
   const wanted = solveElevation(range, a.aimHeight - s.spec.gunHeight, a.speed);
   // A heeled ship depresses her lee guns and lifts her weather guns.
@@ -73,7 +74,7 @@ export function solve(s: Ship, side: Side, aim: { x: number; z: number }, ammo: 
   return {
     bearing: brg,
     elevation,
-    bears: Math.abs(off) <= G.traverse,
+    bears: s.spec.turret ? Math.abs(wrap(wantBrg - brg)) < 0.05 : Math.abs(off) <= G.traverse,
     landing: { x: s.x + Math.sin(brg) * reach, z: s.z - Math.cos(brg) * reach, range: reach },
     rollError,
   };
@@ -122,8 +123,17 @@ function discharge(s: Ship, side: Side, g: Gun, sol: Solution, rng: Rng): Shot[]
   const fwd = forward(s.heading);
   const stb = starboard(s.heading);
   const reach = side * (s.spec.beam / 2 + (g.pivot ? -1.5 : 0.6));
-  const x = s.x + fwd.x * g.f + stb.x * reach;
-  const z = s.z + fwd.z * g.f + stb.z * reach;
+  let x = s.x + fwd.x * g.f + stb.x * reach;
+  let z = s.z + fwd.z * g.f + stb.z * reach;
+  if (s.spec.turret) {
+    // Two muzzles side by side at the turret wall.
+    const out = forward(s.turret);
+    const across = starboard(s.turret);
+    const r = s.spec.turret.radius + 0.6;
+    const k = s.guns[side].indexOf(g) ? 1 : -1;
+    x = s.x + fwd.x * s.spec.turret.f + out.x * r + across.x * k;
+    z = s.z + fwd.z * s.spec.turret.f + out.z * r + across.z * k;
+  }
   const range = Math.max(40, sol.landing.range);
   const converge = -side * Math.atan((-g.f * G.convergence) / range);
   const skill = (g.rolling ? G.rollingAccuracy : 1) * a.spread * s.spec.scatter * (1.3 - 0.3 * (s.crew / s.spec.crew));

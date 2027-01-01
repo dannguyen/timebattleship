@@ -25,6 +25,10 @@ const LIVERIES: Record<Era, Livery[]> = {
     { hull: '#131417', wale: '#131417', stripe: '#e4dcc8', trim: '#131417', sail: '#f4ecd8', flag: ['#1e4f86', '#f4ead0'] },
     { hull: '#16110f', wale: '#16110f', stripe: '#cdbb98', trim: '#7d241c', sail: '#dccdb0', flag: ['#b3271e', '#f0c542'] },
   ],
+  4: [
+    { hull: '#25282b', wale: '#25282b', stripe: '#3a3e42', trim: '#4a4f54', sail: '#f4ecd8', flag: ['#1e4f86', '#f4ead0'] },
+    { hull: '#2c2624', wale: '#2c2624', stripe: '#453b37', trim: '#7d241c', sail: '#dccdb0', flag: ['#b3271e', '#f0c542'] },
+  ],
 };
 
 const PITCH = 50 * (Math.PI / 180);
@@ -131,7 +135,7 @@ export class Scene {
       } else if (e.type === 'hit') {
         this.splinters(e.x, e.y, e.z, e.result.kind, world);
         if (e.result.exploded) this.blast(e.x, e.y + 1, e.z, 1);
-        if (e.result.kind !== 'rig' && e.result.kind !== 'deck') this.sound.hit(this.earshot(e.x, e.z));
+        if (e.result.kind !== 'rig' && e.result.kind !== 'deck') e.result.kind === 'armour' ? this.sound.clang(this.earshot(e.x, e.z)) : this.sound.hit(this.earshot(e.x, e.z));
         if (e.ship.id === playerId && e.result.kind !== 'deck') this.shake = Math.min(1, this.shake + 0.12);
       } else if (e.type === 'explode') {
         for (let i = 0; i < 7; i++) {
@@ -218,6 +222,11 @@ export class Scene {
   private splinters(x: number, y: number, z: number, kind: string, world: World) {
     const r = Math.random;
     const cloth = kind === 'rig';
+    if (kind === 'armour') {
+      for (let i = 0; i < 10; i++)
+        this.flash.add({ x, y, z, vx: (r() - 0.5) * 34, vy: 3 + r() * 16, vz: (r() - 0.5) * 34, gravity: 16, life: 0.35 + r() * 0.45, size: 0.55, grow: -0.5, alpha: 1, color: [1, 0.75, 0.35] });
+      return;
+    }
     const n = kind === 'deck' ? 2 : kind === 'rake' ? 14 : cloth ? 4 : 9;
     for (let i = 0; i < n; i++) {
       const g = r();
@@ -276,7 +285,7 @@ export class Scene {
       const steam = s.spec.steam;
       if (steam && s.status === 'fighting') {
         for (const side of [-1, 1] as const) {
-          if (s.wheels[side] <= 0 || s.engine < 0.1) continue;
+          if (!steam.wheelR || s.wheels[side] <= 0 || s.engine < 0.1) continue;
           const q = steam.wheelF - steam.wheelR * 0.8;
           const w = side * (B + 1.6);
           foam(s.x + f.x * q + o.x * w, s.z + f.z * q + o.z * w, -f.x * 3, -f.z * 3, s.engine, 5.5, 1.3, 1.8);
@@ -284,7 +293,7 @@ export class Scene {
         const g = 0.07 + r() * 0.07;
         if (s.engine > 0.05)
           this.smoke.add({
-            x: s.x + f.x * steam.funnelF, y: s.spec.deckHeight + 12, z: s.z + f.z * steam.funnelF,
+            x: s.x + f.x * steam.funnelF, y: s.spec.deckHeight + (s.spec.turret ? 2.2 : 12), z: s.z + f.z * steam.funnelF,
             vx: f.x * s.speed, vy: 5, vz: f.z * s.speed, drag: 0.5, windage: 0.9, life: 6 + r() * 3, size: 1.1, grow: 6,
             alpha: 0.34 * (0.3 + 0.7 * s.engine), color: [g, g, g * 1.05], fadeIn: 0.04,
           });
@@ -396,6 +405,9 @@ class AimOverlay {
   private edge: THREE.LineLoop;
   private fall: THREE.Mesh;
   private ring: THREE.Mesh;
+  /** All-round field of fire, for a turret. */
+  private circle: THREE.Mesh;
+  private rim: THREE.Mesh;
   private mats: THREE.MeshBasicMaterial[] = [];
 
   constructor() {
@@ -415,26 +427,31 @@ class AimOverlay {
     for (let i = 1; i < shape.length - 1; i++) for (const p of [shape[0], shape[i], shape[i + 1]]) tri.push(p.x, p.y, p.z);
     const arcGeo = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(tri, 3));
     this.arc = new THREE.Mesh(arcGeo, mat(0.05));
+    this.circle = new THREE.Mesh(new THREE.CircleGeometry(1, 72).rotateX(-Math.PI / 2), mat(0.05));
+    this.rim = new THREE.Mesh(new THREE.RingGeometry(0.997, 1, 96).rotateX(-Math.PI / 2), mat(0.28));
     const line = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.28, depthTest: false });
     this.edge = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(shape), line);
     this.fall = new THREE.Mesh(new THREE.CircleGeometry(1, 40).rotateX(-Math.PI / 2), mat(0.16));
     this.ring = new THREE.Mesh(new THREE.RingGeometry(0.93, 1, 48).rotateX(-Math.PI / 2), mat(0.9));
-    for (const o of [this.arc, this.edge, this.fall, this.ring]) o.renderOrder = 3;
-    this.group.add(this.arc, this.edge, this.fall, this.ring);
+    for (const o of [this.arc, this.edge, this.circle, this.rim, this.fall, this.ring]) o.renderOrder = 3;
+    this.group.add(this.arc, this.edge, this.circle, this.rim, this.fall, this.ring);
   }
 
   update(ship: Ship | null, side: Side, sol: Solution | null, ammo: AmmoId, ready: number) {
     this.group.visible = !!ship && !!sol;
     if (!ship || !sol) return;
     const G = TUNING.gunnery;
-    for (const o of [this.arc, this.edge]) {
+    const turret = !!ship.spec.turret;
+    this.arc.visible = this.edge.visible = !turret;
+    this.circle.visible = this.rim.visible = turret;
+    for (const o of [this.arc, this.edge, this.circle, this.rim]) {
       o.position.set(ship.x, 1, ship.z);
       o.rotation.y = -ship.heading + (side < 0 ? Math.PI : 0);
       o.scale.setScalar(maxRange(ammo));
     }
     const range = Math.max(30, sol.landing.range);
     const long = ((2 * AMMO[ammo].speed ** 2) / G.gravity) * G.sigmaElevation * AMMO[ammo].spread;
-    const wide = ship.spec.length * 0.36 * (1 - G.convergence) + range * G.sigmaBearing * AMMO[ammo].spread;
+    const wide = (turret ? 6 : ship.spec.length * 0.36) * (1 - G.convergence) + range * G.sigmaBearing * AMMO[ammo].spread;
     for (const o of [this.fall, this.ring]) {
       o.position.set(sol.landing.x, 1, sol.landing.z);
       o.rotation.y = -sol.bearing;

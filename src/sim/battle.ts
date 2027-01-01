@@ -7,7 +7,7 @@ import { World, type Controller } from './world';
 
 export interface Entry {
   id: SpecId;
-  /** Her name under your colours, and under the enemy's. Invented, except for Perry's squadron. */
+  /** Her name under your colours, and under the enemy's. Invented, except for Perry's squadron and the monitors. */
   names: [string, string];
   blurb: string;
   /** How much an enemy crew will take before striking. */
@@ -93,6 +93,13 @@ export const FLEET: Entry[] = [
     blurb: 'Perry’s flagship at Edo Bay. Few guns but enormous ones, and three of them swing to either side. Keep your distance and shell them from beyond their reach.',
     stubbornness: 1,
     ai: { aimError: 0.045, reaction: 0.6, preferRange: 310 },
+  },
+  {
+    id: 'monitor',
+    names: ['Monitor', 'Passaic'],
+    blurb: 'A raft with a gun turret. Aim anywhere, whichever way you steer. Round shot bounces off her iron, but she is slow, and slower to load.',
+    stubbornness: 1.3,
+    ai: { aimError: 0.045, reaction: 0.5, preferRange: 130 },
   },
 ];
 

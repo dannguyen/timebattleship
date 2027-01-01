@@ -25,7 +25,7 @@ setTouch(matchMedia('(pointer: coarse)').matches);
 type Mode = 'menu' | 'battle' | 'over';
 let mode: Mode = 'menu';
 let battle: Battle;
-let own: SpecId = 'susquehanna';
+let own: SpecId = 'monitor';
 let foe: SpecId = 'threedecker';
 let paused = false;
 let ended = 0;
@@ -64,6 +64,7 @@ function showMenu() {
 function startBattle() {
   battle = createBattle(own, foe, newSeed());
   shutWarned = false;
+  bounced = { me: 0, foe: 0, told: false };
   ended = 0;
   follow = touch ? { x: 0, z: 0 } : null;
   scene.load(battle.world, battle.player);
@@ -82,8 +83,8 @@ function fire(rolling: boolean) {
   if (mode !== 'battle' || paused || player.status !== 'fighting') return;
   const side = sideOf(player, player.cmd.aim);
   const name = side > 0 ? 'Starboard' : 'Port';
-  if (!solve(player, side, player.cmd.aim, player.ammo).bears) hud.say('Guns won’t bear. Turn her.');
-  else if (loadedFrac(player, side) === 0) hud.say(`${name} battery still loading.`);
+  if (!solve(player, side, player.cmd.aim, player.ammo).bears) hud.say(player.spec.turret ? 'Turret’s still swinging round.' : 'Guns won’t bear. Turn her.');
+  else if (loadedFrac(player, side) === 0) hud.say(player.spec.turret ? 'Still loading.' : `${name} battery still loading.`);
   else player.cmd.fire = { side, rolling };
 }
 
@@ -253,6 +254,7 @@ function report(events: WorldEvent[]) {
   let raking = 0;
   for (const e of events) {
     if (e.type === 'hit' && e.result.kind === 'rake') mine(e.ship) ? raked++ : raking++;
+    if (e.type === 'hit' && e.result.kind === 'armour') mine(e.ship) ? bounced.me++ : bounced.foe++;
     if (e.type === 'mast') {
       const m = e.ship.spec.masts[e.index].name;
       if (mine(e.ship)) hud.say(`Our ${m} has gone by the board!`, 'bad');
@@ -265,6 +267,14 @@ function report(events: WorldEvent[]) {
     if (e.type === 'collide' && e.force > 2) hud.say('We’ve run aboard each other!', 'bad');
     if (e.type === 'struck') mine(e.ship) ? hud.say('Our colours are down.', 'bad') : hud.say('She’s struck!', 'good');
     if (e.type === 'sinking') mine(e.ship) ? hud.say('She’s going down under us!', 'bad') : hud.say(`The ${enemy.name} is sinking!`, 'good');
+  }
+  if (bounced.me > 2 && !bounced.told) {
+    bounced.told = true;
+    hud.say('Their shot’s bouncing off!', 'good');
+  }
+  if (bounced.foe > 2 && !bounced.told) {
+    bounced.told = true;
+    hud.say('Our shot’s bouncing off her!', 'bad');
   }
   if (!shutWarned && (portsShut(player, 1) || portsShut(player, -1))) {
     shutWarned = true;
@@ -282,6 +292,7 @@ function report(events: WorldEvent[]) {
 }
 const lastRake = { me: -99, foe: -99 };
 let shutWarned = false;
+let bounced = { me: 0, foe: 0, told: false };
 
 function finish(o: Outcome) {
   const { player, enemy, world } = battle;

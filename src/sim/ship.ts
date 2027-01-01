@@ -75,6 +75,8 @@ export interface Ship {
   rudderHp: number;
   masts: Mast[];
   guns: Record<Side, Gun[]>;
+  /** Compass bearing the turret points along, for ships that have one. */
+  turret: number;
   ammo: AmmoId;
   crew: number;
   /** Resolve at which this crew gives up: bigger = more stubborn. */
@@ -116,7 +118,7 @@ export function createShip(
     team,
     name,
     spec,
-    cmd: { helm: 0, sail: 2, ammo: 'round', aim: { x: at.x, z: at.z - 1 }, fire: null },
+    cmd: { helm: 0, sail: spec.masts.length ? 2 : 3, ammo: 'round', aim: { x: at.x, z: at.z - 1 }, fire: null },
     status: 'fighting',
     ...at,
     speed: spec.maxSpeed * 0.5,
@@ -137,6 +139,7 @@ export function createShip(
     rudderHp: 1,
     masts: spec.masts.map(() => ({ hp: 1, sail: 1, standing: true })),
     guns: { [-1]: battery(), [1]: battery() } as Record<Side, Gun[]>,
+    turret: at.heading + Math.PI / 2,
     ammo: 'round',
     crew: spec.crew,
     stubbornness: 1,
@@ -234,8 +237,9 @@ export function sailShip(s: Ship, wind: Wind, dt: number) {
   const S = TUNING.steam;
   // A crippled steamer falls back on her canvas.
   const steaming = s.spec.steam && steamPower(s) > 0.3;
-  const wantSail = fighting ? (steaming ? S.canvas : T.levels)[s.cmd.sail] : 0;
-  if (s.spec.steam) s.engine = approach(s.engine, fighting ? S.engine[s.cmd.sail] : 0, S.response * dt);
+  const mastless = s.masts.length === 0;
+  const wantSail = fighting && !mastless ? (steaming ? S.canvas : T.levels)[s.cmd.sail] : 0;
+  if (s.spec.steam) s.engine = approach(s.engine, fighting ? (mastless ? S.mastless : S).engine[s.cmd.sail] : 0, S.response * dt);
 
   s.sail = approach(s.sail, wantSail, T.sailRate * (0.35 + 0.65 * crewFrac(s)) * dt);
   s.rudder = approach(s.rudder, helm, T.rudderRate * dt);
@@ -248,7 +252,7 @@ export function sailShip(s: Ship, wind: Wind, dt: number) {
   // Pointing too near the wind, the headsails push the bow off to whichever side it already leans.
   const off = windAngle(s.heading, wind);
   if (Math.abs(off) < noGo(s.spec)) {
-    const foreRig = s.masts[0].standing ? s.masts[0].sail : 0;
+    const foreRig = s.masts[0]?.standing ? s.masts[0].sail : 0;
     yaw -= Math.sign(off) * 0.02 * s.sail * foreRig * wind.strength;
   }
   if (s.spec.steam) yaw += (s.wheels[-1] - s.wheels[1]) * S.pull * s.engine;
@@ -269,6 +273,11 @@ export function sailShip(s: Ship, wind: Wind, dt: number) {
 }
 
 export function workShip(s: Ship, dt: number) {
+  if (s.spec.turret && s.status === 'fighting') {
+    const off = wrap(Math.atan2(s.cmd.aim.x - s.x, s.z - s.cmd.aim.z) - s.turret);
+    const most = s.spec.turret.turn * dt;
+    s.turret = wrap(s.turret + clamp(off, -most, most));
+  }
   const hands = crewFrac(s);
   if (s.cmd.ammo !== s.ammo && s.status === 'fighting') {
     s.ammo = s.cmd.ammo;

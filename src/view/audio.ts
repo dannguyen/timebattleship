@@ -101,6 +101,26 @@ export class Sound {
     this.burst('bandpass', 1500 + Math.random() * 900, 220, 0.22, 0.6 * near);
   }
 
+  /** Shot on iron plate: a struck-bell ring with a sharp edge. */
+  clang(distance: number) {
+    if (!this.allowed()) return;
+    const ctx = this.ctx!;
+    const t = ctx.currentTime;
+    const near = 1 / (1 + distance / 150);
+    this.burst('highpass', 3200, 1800, 0.08, 0.35 * near);
+    const pitch = 340 + Math.random() * 120;
+    for (const [k, level] of [[1, 0.2], [2.76, 0.12], [5.4, 0.06]]) {
+      const o = ctx.createOscillator();
+      o.frequency.value = pitch * k;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(level * near, t);
+      g.gain.exponentialRampToValueAtTime(0.0005, t + 1.1 / Math.sqrt(k));
+      o.connect(g).connect(this.master);
+      o.start(t);
+      o.stop(t + 1.2);
+    }
+  }
+
   explosion(distance: number) {
     if (!this.ctx || this.muted) return;
     const near = 1 / (1 + distance / 400);

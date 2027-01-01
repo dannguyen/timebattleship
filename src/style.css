@@ -133,6 +133,9 @@ body:not([data-mode='battle']) #hud {
   display: block;
   font-size: 14px;
 }
+#foe-range {
+  white-space: nowrap;
+}
 #my-crew {
   font-size: 14px;
   white-space: nowrap;
@@ -169,6 +172,11 @@ body:not([data-mode='battle']) #hud {
   fill: #41272280;
   stroke: var(--wound);
   stroke-width: 0.25;
+}
+.turret {
+  fill: #2b3033;
+  stroke: #f3ead4;
+  stroke-width: 0.4;
 }
 .wheel {
   fill: #4d5558;

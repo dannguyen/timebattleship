@@ -3,7 +3,7 @@ import { TUNING } from '../src/sim/config';
 import { strikeShip } from '../src/sim/damage';
 import { offBeam, rangeAt, sideOf, solve, solveElevation, type Shot } from '../src/sim/gunnery';
 import { DEG, Rng, bearing, forward, starboard, wrap } from '../src/sim/math';
-import { createShip, inIrons, loadedFrac, portsShut, windAngle, type Ship } from '../src/sim/ship';
+import { createShip, inIrons, loadedFrac, portsShut, windAngle, type Ship, workShip } from '../src/sim/ship';
 import { SPECS, gunCount } from '../src/sim/specs';
 import { World } from '../src/sim/world';
 
@@ -313,5 +313,37 @@ describe('the fleet', () => {
     expect(small.fire).toBe(0);
     expect(small.status).toBe('fighting');
     expect(big.blownUp).toBe(true);
+  });
+
+  it('swings a turret to any bearing, and fires only once it is there', () => {
+    const s = make('monitor', 0);
+    for (const at of [0, 90, 180, -90]) {
+      const aim = { x: s.x + Math.sin(at * DEG) * 200, z: s.z - Math.cos(at * DEG) * 200 };
+      s.cmd.aim = aim;
+      for (let i = 0; i < 60 * 10; i++) workShip(s, 1 / 60);
+      expect(solve(s, sideOf(s, aim), aim, 'round').bears).toBe(true);
+    }
+    const ahead = { x: s.x, z: s.z - 200 };
+    expect(solve(s, 1, { x: s.x + 200, z: s.z }, 'round').bears).toBe(false);
+    expect(solve(s, 1, ahead, 'round').bears).toBe(false);
+  });
+  it('shrugs off round shot, but not an eleven-inch gun close to', () => {
+    const batter = (weight: number) => {
+      const s = make('monitor', 0);
+      const rng = new Rng(3);
+      for (let i = 0; i < 40; i++) {
+        const hit = strikeShip(s, { owner: 9, ammo: 'round', weight, shell: false, x: -2.5, y: 2, z: 0, vx: 130, vy: 0, vz: 0, travelled: 60, dead: false }, 1 / 60, rng);
+        expect(hit?.kind).toBe('armour');
+      }
+      return 1 - s.hull;
+    };
+    expect(batter(18)).toBeLessThan(0.02);
+    expect(batter(42)).toBeLessThan(0.12);
+    expect(batter(136)).toBeGreaterThan(0.8);
+  });
+  it('lets shot at deck height on a wooden ship pass over a monitor', () => {
+    const s = make('monitor', 0);
+    const over = { owner: 9, ammo: 'round' as const, weight: 42, shell: false, x: 1, y: 2.5, z: 10, vx: 130, vy: 0, vz: 0, travelled: 60, dead: false };
+    expect(strikeShip(s, over, 1 / 60, new Rng(3))).toBeNull();
   });
 });

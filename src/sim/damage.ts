@@ -6,7 +6,7 @@ import { halfWidth, tierCount } from './specs';
 
 const D = TUNING.damage;
 
-export type HitKind = 'hull' | 'rake' | 'rig' | 'deck' | 'glance';
+export type HitKind = 'hull' | 'rake' | 'rig' | 'deck' | 'glance' | 'armour';
 
 export interface HitResult {
   kind: HitKind;
@@ -51,6 +51,10 @@ export function strikeShip(ship: Ship, shot: Shot, dt: number, rng: Rng): HitRes
     const t = i / steps;
     const p = { s: from.s + (to.s - from.s) * t, y: from.y + (to.y - from.y) * t, f: from.f + (to.f - from.f) * t };
     const hw = halfWidth(spec, p.f);
+    if (spec.armour) {
+      if (hitsPlate(ship, p, hw)) return hitArmour(ship, shot, p, rng);
+      continue;
+    }
     const wheel = hitWheel(ship, shot, p, hw, rng);
     if (wheel) return wheel;
     if (p.y < spec.deckHeight && p.y > -0.5 && hw > 0 && Math.abs(p.s) < hw) return hitHull(ship, shot, p, dir, rng);
@@ -88,10 +92,32 @@ function destroyGun(ship: Ship, side: Side, g: Gun) {
   if (g.pivot) ship.guns[-side as Side][ship.guns[side].indexOf(g)].alive = false;
 }
 
+/** Is there iron here? A monitor is a raft with almost nothing above it, so most shot passes over. */
+function hitsPlate(ship: Ship, p: Local, hw: number): boolean {
+  const { deckHeight: d, turret } = ship.spec;
+  if (p.y > -0.5 && p.y < d && hw > 0 && Math.abs(p.s) < hw) return true;
+  if (!turret || p.y < d) return false;
+  if (p.y < d + turret.height && Math.hypot(p.s, p.f - turret.f) < turret.radius) return true;
+  return p.y < d + 1.2 && Math.abs(p.s) < 1.4 && Math.abs(p.f - turret.pilotF) < 1.7;
+}
+
+/** Nothing of the age goes through, but heavy shot close in starts plates and stuns the men behind them. */
+function hitArmour(ship: Ship, shot: Shot, p: Local, rng: Rng): HitResult {
+  const A = TUNING.armour;
+  const res = result('armour');
+  const kind = shot.ammo === 'round' ? 1 : shot.ammo === 'chain' ? 0.4 : 0.05;
+  const blow = (kind * Math.pow(shot.weight / 18, 0.7) * clamp(1.1 - shot.travelled / 620, 0.2, 1)) / ship.spec.armour;
+  const harm = Math.pow(blow, 4);
+  ship.hull = Math.max(0, ship.hull - A.crack * harm);
+  if (p.y < ship.spec.deckHeight) ship.leak += A.leak * harm;
+  if (p.y > ship.spec.deckHeight && rng.chance(A.concussion * blow * blow)) res.casualties = kill(ship, 1);
+  return res;
+}
+
 /** Paddle boxes stand out from the side with the wheels inside. Shot smashes floats and carries on. */
 function hitWheel(ship: Ship, shot: Shot, p: Local, hw: number, rng: Rng): HitResult | null {
   const steam = ship.spec.steam;
-  if (!steam || hw === 0 || shot.ammo === 'grape') return null;
+  if (!steam || steam.wheelR === 0 || hw === 0 || shot.ammo === 'grape') return null;
   const side: Side = p.s > 0 ? 1 : -1;
   const out = Math.abs(p.s) - hw;
   if (out < 0 || out > 3.2 || ship.wheels[side] <= 0) return null;

@@ -22,6 +22,7 @@ class DeckPlan {
   private water: SVGElement;
   private rudder: SVGElement;
   private wheels: [Side, SVGElement][] = [];
+  private turret: SVGElement | null = null;
 
   constructor(
     host: Element,
@@ -47,14 +48,21 @@ class DeckPlan {
       const out = halfWidth(s, f) - 0.9 + (rows - 1 - deck) * (tall + 0.35);
       return side > 0 ? out : -out - tall;
     };
-    for (const side of [-1, 1] as const)
+    if (s.turret) {
+      // One pair of guns, whichever side they serve, turning with the gunhouse.
+      const t = s.turret;
+      this.turret = svg('g', {}, root);
+      svg('circle', { r: t.radius, class: 'turret' }, this.turret);
+      this.guns[1] = [-1.2, 1.2].map((y) => svg('rect', { x: 0.5, y: y - 0.55, width: t.radius + 1.4, height: 1.1, class: 'gun' }, this.turret!));
+      svg('rect', { x: -t.pilotF - 1.7, y: -1.4, width: 3.4, height: 2.8, class: 'turret' }, root);
+    } else for (const side of [-1, 1] as const)
       for (const g of ship.guns[side])
         this.guns[side].push(
           svg('rect', { x: -g.f - 0.55, y: gunY(side, g.f, g.deck), width: 1.1, height: tall, class: 'gun' }, root),
         );
     if (s.steam) {
       const { wheelF, wheelR, funnelF } = s.steam;
-      for (const side of [-1, 1] as const) {
+      for (const side of wheelR ? ([-1, 1] as const) : []) {
         const y = halfWidth(s, wheelF) * side;
         this.wheels.push([side, svg('rect', { x: -wheelF - wheelR, width: wheelR * 2, y: side > 0 ? y - 0.4 : y - 2.4, height: 2.8, rx: 0.6, class: 'wheel' }, root)]);
       }
@@ -70,12 +78,15 @@ class DeckPlan {
       s.guns[side].forEach((g, i) => {
         const state = !g.alive ? 'lost' : g.deck === 0 && portsShut(s, side) ? 'shut' : g.timer <= 0 ? 'ready' : 'loading';
         const e = this.guns[side][i];
+        if (!e) return;
         if (e.dataset.s !== state) e.dataset.s = state;
         e.style.opacity = state === 'loading' ? String(0.25 + 0.5 * clamp(1 - g.timer / s.spec.reload, 0, 1)) : '1';
       });
+    // The plan has the bow to the left, so a relative bearing of zero points there.
+    this.turret?.setAttribute('transform', `translate(${-s.spec.turret!.f} 0) rotate(${180 - deg(wrap(s.turret - s.heading))}) scale(1 -1)`);
     s.masts.forEach((m, i) => (this.masts[i].dataset.s = !m.standing ? 'lost' : m.hp < 0.45 || m.sail < 0.5 ? 'hurt' : 'ok'));
     for (const [side, e] of this.wheels) e.dataset.s = s.wheels[side] <= 0 ? 'lost' : s.wheels[side] < 0.6 ? 'hurt' : 'ok';
-    this.hull.style.fill = `color-mix(in oklab, var(--wound) ${Math.round((1 - s.hull) * 100)}%, var(--timber))`;
+    this.hull.style.fill = `color-mix(in oklab, var(--wound) ${Math.round((1 - s.hull) * 100)}%, ${s.spec.armour ? '#66727a' : 'var(--timber)'})`;
     const h = s.spec.beam * s.flood;
     this.water.setAttribute('y', String(s.spec.beam / 2 - h));
     this.water.setAttribute('height', String(h));
@@ -155,7 +166,7 @@ export class Hud {
     document.querySelectorAll<HTMLElement>('#sails i').forEach((e, i) => {
       e.classList.toggle('on', i < player.cmd.sail);
     });
-    $('#sail-name').textContent = (steamPower(player) > 0.3 ? TUNING.steam : TUNING.sailing).levelNames[player.cmd.sail];
+    $('#sail-name').textContent = (!player.masts.length ? TUNING.steam.mastless : steamPower(player) > 0.3 ? TUNING.steam : TUNING.sailing).levelNames[player.cmd.sail];
     document.querySelectorAll<HTMLElement>('#ammo button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.ammo === player.cmd.ammo)));
 
     for (const [id, s] of [

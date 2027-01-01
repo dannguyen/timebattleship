@@ -27,14 +27,25 @@ export interface DeckSpec {
 export interface SteamSpec {
   /** Speed under steam alone. */
   speed: number;
-  /** Paddle wheels: distance forward of midships, and radius. */
+  /** Paddle wheels: distance forward of midships, and radius. Zero radius means a screw propeller, safe under water. */
   wheelF: number;
   wheelR: number;
   funnelF: number;
 }
 
+/** A revolving gunhouse on the centreline. Its guns are one pivot deck. */
+export interface TurretSpec {
+  f: number;
+  radius: number;
+  height: number;
+  /** Radians per second. */
+  turn: number;
+  /** The armoured box the ship is steered from. */
+  pilotF: number;
+}
+
 /** For grouping and paintwork only. A newer ship wins through her guns, shells, aim and engines. */
-export const ERAS = { 1: '18th century', 2: 'Early 19th century', 3: 'Perry’s Black Ships' } as const;
+export const ERAS = { 1: '18th century', 2: 'Early 19th century', 3: 'Perry’s Black Ships', 4: 'Ironclads' } as const;
 export type Era = keyof typeof ERAS;
 
 export interface ShipSpec {
@@ -68,6 +79,9 @@ export interface ShipSpec {
   /** No square sails on the mizzen. */
   barque: boolean;
   steam: SteamSpec | null;
+  turret: TurretSpec | null;
+  /** What a hit must match to crack the plating; an 18-pounder point-blank is about 1. 0 = a wooden ship. */
+  armour: number;
   /** Multiplies scatter: below 1 shoots straighter. */
   scatter: number;
   masts: MastSpec[];
@@ -81,14 +95,17 @@ const masts = (length: number, height: number, main = -0.03, mizzen = -0.32): Ma
 
 const row = (guns: number, y: number, shot: number, from = 0.31, to = -0.42): DeckSpec => ({ guns, y, shot, from, to });
 
-type Draft = Omit<ShipSpec, 'gunHeight' | 'masts' | 'rig' | 'oldRig' | 'weatherly' | 'barque' | 'steam' | 'scatter' | 'era'> & {
-  mastHeight: number;
+type Draft = Omit<ShipSpec, 'gunHeight' | 'masts' | 'rig' | 'oldRig' | 'weatherly' | 'barque' | 'steam' | 'turret' | 'armour' | 'scatter' | 'era'> & {
+  /** Leave out for a ship with no masts at all. */
+  mastHeight?: number;
   rig?: ShipSpec['rig'];
   oldRig?: boolean;
   weatherly?: number;
   era?: Era;
   barque?: boolean;
   steam?: SteamSpec;
+  turret?: TurretSpec;
+  armour?: number;
   scatter?: number;
 };
 
@@ -96,12 +113,12 @@ function ship({ mastHeight, ...d }: Draft): ShipSpec {
   const guns = d.decks.reduce((n, k) => n + k.guns, 0);
   const gunHeight = d.decks.reduce((n, k) => n + k.guns * k.y, 0) / guns;
   return {
-    rig: 'square', oldRig: false, weatherly: 0, barque: false, steam: null, scatter: 1,
+    rig: 'square', oldRig: false, weatherly: 0, barque: false, steam: null, turret: null, armour: 0, scatter: 1,
     era: d.year < 1800 ? 1 : 2,
     ...d,
     gunHeight,
     // Steamers leave room amidships for the engines and funnel.
-    masts: d.steam ? masts(d.length, mastHeight, -0.17, -0.36) : masts(d.length, mastHeight),
+    masts: !mastHeight ? [] : d.steam ? masts(d.length, mastHeight, -0.17, -0.36) : masts(d.length, mastHeight),
   };
 }
 
@@ -183,6 +200,17 @@ export const SPECS = {
     crew: 300, maxSpeed: 9, turnRate: 0.11, reload: 23, ignition: 0.15, toughness: 1.5, scatter: 0.7,
     barque: true, mastHeight: 50, steam: { speed: 10, wheelF: 4.5, wheelR: 5, funnelF: -5 },
   }),
+  /*
+   * Hull, turret, crew and guns are the real Monitor's. She took about eight minutes
+   * to load; here it is scaled like everyone else's. Armour is a game value.
+   */
+  monitor: ship({
+    id: 'monitor', rate: '2-gun ironclad monitor', year: 1862, era: 4, length: 54.6, beam: 12.6, deckHeight: 0.5,
+    decks: [{ ...row(2, 1.7, 136, 0, 0), shell: true, pivot: true }],
+    crew: 49, maxSpeed: 7, turnRate: 0.13, reload: 40, ignition: 0.1, toughness: 1.6, scatter: 0.6, armour: 5,
+    steam: { speed: 7, wheelF: 0, wheelR: 0, funnelF: -15 },
+    turret: { f: 0, radius: 3.25, height: 2.75, turn: 0.35, pilotF: 17 },
+  }),
 } satisfies Record<string, ShipSpec>;
 
 export type SpecId = keyof typeof SPECS;
@@ -202,6 +230,8 @@ export function halfWidth(spec: ShipSpec, f: number): number {
   const t = f / (spec.length / 2);
   const b = spec.beam / 2;
   if (t > 1 || t < -1) return 0;
+  // A monitor's raft is pointed at both ends.
+  if (spec.turret) return b * Math.sqrt(Math.max(0, 1 - Math.pow(Math.max(0, Math.abs(t) - 0.3) / 0.7, 2.3)));
   if (t > 0.3) return b * Math.sqrt(Math.max(0, 1 - Math.pow((t - 0.3) / 0.7, 2.3)));
   if (t < -0.45) return b * (1 - 0.32 * Math.pow((-t - 0.45) / 0.55, 2));
   return b;

@@ -72,6 +72,8 @@ export const TUNING = {
 
   /** Under steam the sail orders become engine orders; canvas is only set on the last. */
   steam: {
+    /** A ship without masts has the whole range for her engine. */
+    mastless: { engine: [0, 0.4, 0.7, 1] as const, levelNames: ['Engine stopped', 'Slow ahead', 'Half ahead', 'Full steam'] as const },
     engine: [0, 0.5, 1, 1] as const,
     canvas: [0, 0, 0, 1] as const,
     levelNames: ['Engines stopped', 'Half ahead', 'Full steam', 'Steam and sail'] as const,
@@ -79,6 +81,14 @@ export const TUNING = {
     /** Turn a lost wheel puts on the ship, towards the dead side. */
     pull: 0.022,
     wheelHit: 0.16,
+  },
+
+  armour: {
+    /** Hull lost to a hit that equals the plating; falls off as the fourth power below that. */
+    crack: 0.15,
+    /** Chance of a man hurt by the concussion of such a hit. */
+    concussion: 0.6,
+    leak: 0.0012,
   },
 
   shell: {
