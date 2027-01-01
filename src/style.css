@@ -749,3 +749,50 @@ b small {
     width: 88vw;
   }
 }
+
+/* A window onto the target, drawn by the scene behind it. */
+#spot {
+  position: absolute;
+  left: 16px;
+  top: 168px;
+  width: 340px;
+  height: 250px;
+  border: 2px solid rgb(243 234 212 / 0.55);
+  border-radius: 3px;
+  pointer-events: none;
+}
+#spot[hidden] {
+  display: none;
+}
+#spot span {
+  position: absolute;
+  left: 8px;
+  bottom: 6px;
+  font-size: 13px;
+  text-shadow: 0 1px 3px #000;
+}
+.touching #spot {
+  left: var(--l);
+  top: calc(var(--t) + 138px);
+  width: 200px;
+  height: 145px;
+}
+@media (orientation: landscape) {
+  .touching #spot {
+    height: clamp(90px, calc(100vh - var(--b) - var(--t) - 274px), 220px);
+  }
+}
+#foe-fleet.dense {
+  gap: 1px;
+}
+#presets {
+  display: flex;
+  gap: 3px;
+  margin-top: 8px;
+}
+#picker #presets button {
+  justify-content: center;
+  padding: 5px 4px;
+  font-size: 14px;
+  white-space: nowrap;
+}

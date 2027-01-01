@@ -286,13 +286,13 @@ export const SPECS = {
   /*
    * Size, guns, shells, crew, speed and armour thickness are the real Yamato's, as
    * completed in 1941. Her guns outrange everything by miles, so range is squeezed
-   * the most: 42 km becomes 1.8. Loading and training are about four times as fast as
+   * the most: 42 km becomes 5. Loading and training are about four times as fast as
    * life, as for everyone; the small guns are held to a slower rate than they managed.
    */
   yamato: ship({
     id: 'yamato', rate: '9-gun battleship', year: 1941, era: 5, length: 263, beam: 38.9, deckHeight: 8.6,
     decks: [main(0, 62, 11.2), main(1, 41, 15), main(2, -66, 11.2)],
-    crew: 2767, maxSpeed: 27, turnRate: 0.085, reload: 9, ignition: 0.12, toughness: 6, scatter: 0.35, armour: 40, roll: 0.15,
+    crew: 2767, maxSpeed: 27, turnRate: 0.085, reload: 9, ignition: 0.12, toughness: 6, scatter: 0.22, armour: 40, roll: 0.15,
     steam: { speed: 27, wheelF: 0, wheelR: 0, funnelF: -17 },
     form: 'steel', house: { from: -42, to: 17, half: 8, top: 27 }, ammo: ['he', 'ap', 'type3'],
     turrets: [gunhouse(62, 0.6, Math.PI), gunhouse(41, 4.4, Math.PI), gunhouse(-66, 0.6, 0)],

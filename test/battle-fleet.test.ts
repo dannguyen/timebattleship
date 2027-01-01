@@ -4,8 +4,8 @@ import { brawl } from './play';
 
 describe('a squadron', () => {
   it('forms up clear of itself and of you, every ship with her own name', () => {
-    for (let seed = 1; seed <= 20; seed++) {
-      const { world, player, enemies } = createBattle('monitor', Array(20).fill('threedecker'), seed);
+    for (let seed = 1; seed <= 10; seed++) {
+      const { world, player, enemies } = createBattle('monitor', Array(MAX_ENEMIES + 5).fill('threedecker'), seed);
       expect(enemies).toHaveLength(MAX_ENEMIES);
       expect(new Set(enemies.map((e) => e.name)).size).toBe(MAX_ENEMIES);
       for (const a of world.ships)

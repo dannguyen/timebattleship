@@ -36,11 +36,16 @@ const LIVERIES: Record<Era, Livery[]> = {
 };
 
 const PITCH = 50 * (Math.PI / 180);
-const MAX_SHOTS = 2000;
+const MAX_SHOTS = 4000;
 
 export class Scene {
   readonly renderer: THREE.WebGLRenderer;
   readonly camera = new THREE.PerspectiveCamera(30, 1, 10, 9000);
+  /** The target view: a second camera over the enemy, drawn into a corner panel. */
+  private spotter = new THREE.PerspectiveCamera(30, 1, 10, 3000);
+  private spotFocus = new THREE.Vector3();
+  private spot: DOMRect | null = null;
+  private lead: THREE.Mesh;
   private scene = new THREE.Scene();
   private sun = new THREE.DirectionalLight(0xffe2b8, 3.1);
   private ocean = new Ocean();
@@ -55,6 +60,7 @@ export class Scene {
   private shake = 0;
   private wakeClock = 0;
   private calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  private handheld = matchMedia('(pointer: coarse)').matches;
   zoom = 480;
   /** A battleship is five times the length of a frigate and fights ten times as far off. */
   private vast = false;
@@ -85,6 +91,12 @@ export class Scene {
     this.shots = new THREE.InstancedMesh(ball, new THREE.MeshBasicMaterial({ color: 0x0b0b0d }), MAX_SHOTS);
     this.shots.frustumCulled = false;
     this.scene.add(this.ocean.mesh, this.shots, this.foam.mesh, this.spray.mesh, this.smoke.mesh, this.flash.mesh, this.aim.group);
+    this.lead = new THREE.Mesh(
+      new THREE.RingGeometry(0.72, 1, 4, 1).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0xe3a53c, transparent: true, opacity: 0.95, depthTest: false, side: THREE.DoubleSide }),
+    );
+    this.lead.renderOrder = 3;
+    this.scene.add(this.lead);
     this.resize();
     addEventListener('resize', () => this.resize());
   }
@@ -105,7 +117,7 @@ export class Scene {
     for (const p of [this.smoke, this.foam, this.spray, this.flash]) p.clear();
     this.ocean.reset();
     // A fleet action shares the same smoke budget.
-    this.puffs = clamp(13 - world.ships.length, 5, 11);
+    this.puffs = clamp(13 - world.ships.length, world.ships.length > 25 ? 3 : 5, 11);
     for (const ship of world.ships) {
       const m = new ShipModel(ship, LIVERIES[ship.spec.era][ship.team % 2]);
       this.models.set(ship.id, m);
@@ -115,7 +127,7 @@ export class Scene {
     const vast = longArm(subject.spec);
     if (vast !== this.vast) {
       this.vast = vast;
-      this.zoom = vast ? 1900 : 480;
+      this.zoom = vast ? 1300 : 480;
       this.zoomNow = this.zoom * this.standoff;
     }
   }
@@ -129,11 +141,29 @@ export class Scene {
     return Math.max(70, this.zoomNow * 0.09);
   }
 
-  /** Where a screen point meets the sea. */
+  /** Shows the target view in this part of the window, or puts it away. */
+  setSpot(rect: DOMRect | null, on: Ship) {
+    if (rect && !this.spot) this.spotFocus.set(on.x, 0, on.z);
+    this.spot = rect;
+  }
+
+  inSpot(px: number, py: number) {
+    const b = this.spot;
+    return !!b && px >= b.left && px <= b.right && py >= b.top && py <= b.bottom;
+  }
+
+  /** Marks where to aim for the shells to meet her. */
+  showLead(at: { x: number; z: number } | null) {
+    this.lead.visible = !!at;
+    if (at) this.lead.position.set(at.x, 1, at.z);
+  }
+
+  /** Where a screen point meets the sea, through whichever view it is in. */
   pick(px: number, py: number): { x: number; z: number } {
-    const ndc = new THREE.Vector2((px / innerWidth) * 2 - 1, 1 - (py / innerHeight) * 2);
+    const b = this.inSpot(px, py) ? this.spot! : { left: 0, top: 0, width: innerWidth, height: innerHeight };
+    const ndc = new THREE.Vector2(((px - b.left) / b.width) * 2 - 1, 1 - ((py - b.top) / b.height) * 2);
     const ray = new THREE.Raycaster();
-    ray.setFromCamera(ndc, this.camera);
+    ray.setFromCamera(ndc, b === this.spot ? this.spotter : this.camera);
     const { origin: o, direction: d } = ray.ray;
     const t = d.y < -0.01 ? -o.y / d.y : 2000;
     return { x: o.x + d.x * t, z: o.z + d.z * t };
@@ -394,7 +424,9 @@ export class Scene {
     const ease = 1 - Math.exp(-dt * 2.2);
     this.focus.x += (subject.x + lean.x - this.focus.x) * ease;
     // Aim a little south of the ship so the panel along the bottom doesn't cover her.
-    this.focus.z += (subject.z + lean.z + this.zoomNow * 0.045 - this.focus.z) * ease;
+    // On a portrait phone the target view sits where she would be, so drop her below it.
+    const below = this.spot && this.camera.aspect < 1 ? -0.05 : 0.045;
+    this.focus.z += (subject.z + lean.z + this.zoomNow * below - this.focus.z) * ease;
     this.zoomNow += (this.zoom * this.standoff - this.zoomNow) * (1 - Math.exp(-dt * 5));
     this.shake *= Math.exp(-dt * 4);
     const jolt = this.calm ? 0 : this.shake * this.shake * 2.2;
@@ -423,7 +455,24 @@ export class Scene {
     this.sun.position.set(sx - 420, 520, sz - 260);
 
     this.ocean.update(simDt, world.wind, this.focus, Math.max(1, this.zoomNow / 950));
-    for (const m of this.models.values()) m.update(simDt, world.wind, this.ocean);
+    if (this.spot && other) {
+      const k = 1 - Math.exp(-dt * 6);
+      this.spotFocus.x += (other.x - this.spotFocus.x) * k;
+      this.spotFocus.z += (other.z - this.spotFocus.z) * k;
+    }
+    // Ships neither camera can see are left alone: a fleet of sixty is a lot of canvas.
+    const view = this.zoomNow * (0.55 + 0.4 * Math.max(1, this.camera.aspect)) + 150;
+    for (const m of this.models.values()) {
+      const s = m.ship;
+      const seen =
+        Math.hypot(s.x - this.focus.x, s.z - this.focus.z) < view + s.spec.length ||
+        (!!this.spot && Math.hypot(s.x - this.spotFocus.x, s.z - this.spotFocus.z) < 520);
+      m.setPlain(this.handheld && this.zoomNow > 1500 && this.models.size > 16 && s.spec.form === 'timber');
+      if (seen) m.update(simDt, world.wind, this.ocean);
+      else m.root.visible = false;
+    }
+    // The marker stays the same size on the screen it is likeliest to be read from.
+    this.lead.scale.setScalar(this.spot ? 9 : Math.max(7, this.zoomNow * 0.009));
     if (simDt > 0) this.wakes(world, simDt);
     const wx = -Math.sin(world.wind.from) * 7 * world.wind.strength;
     const wz = Math.cos(world.wind.from) * 7 * world.wind.strength;
@@ -442,6 +491,27 @@ export class Scene {
     this.shots.count = n;
     this.shots.instanceMatrix.needsUpdate = true;
     this.renderer.render(this.scene, this.camera);
+    if (this.spot) this.renderSpot(this.spot);
+  }
+
+  private renderSpot(b: DOMRect) {
+    const cam = this.spotter;
+    const stand = 620;
+    cam.aspect = b.width / b.height;
+    cam.updateProjectionMatrix();
+    cam.position.set(this.spotFocus.x, Math.sin(PITCH) * stand, this.spotFocus.z + Math.cos(PITCH) * stand);
+    cam.lookAt(this.spotFocus);
+    this.ocean.place(this.spotFocus);
+    const y = innerHeight - b.bottom;
+    const shadows = this.renderer.shadowMap;
+    shadows.autoUpdate = false;
+    this.renderer.setScissorTest(true);
+    this.renderer.setScissor(b.left, y, b.width, b.height);
+    this.renderer.setViewport(b.left, y, b.width, b.height);
+    this.renderer.render(this.scene, cam);
+    this.renderer.setScissorTest(false);
+    this.renderer.setViewport(0, 0, innerWidth, innerHeight);
+    shadows.autoUpdate = true;
   }
 }
 

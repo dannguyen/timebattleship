@@ -229,3 +229,14 @@ export function serveSecondary(s: Ship, foes: Ship[], clear: (at: { x: number; z
     onFire(shots, state.bearing);
   });
 }
+
+/** Where a ship holding her course will be when a shot fired now comes down. */
+export function leadOn(s: Ship, foe: Ship, ammo: AmmoId): { x: number; z: number } {
+  const v = forward(foe.heading);
+  let at = { x: foe.x, z: foe.z };
+  for (let i = 0; i < 2; i++) {
+    const flight = Math.hypot(at.x - s.x, at.z - s.z) / AMMO[ammo].speed;
+    at = { x: foe.x + v.x * foe.speed * flight, z: foe.z + v.z * foe.speed * flight };
+  }
+  return at;
+}

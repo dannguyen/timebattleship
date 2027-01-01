@@ -110,6 +110,11 @@ export class Ocean {
       const a = this.windAngle! + turn;
       this.uniforms.uWaves.value[i].set(Math.sin(a) * k, -Math.cos(a) * k, amp, Math.sqrt(9.8 * k) * this.time);
     });
+    this.place(focus, spread);
+  }
+
+  /** Lays the sheet of water under whatever a camera is looking at. */
+  place(focus: THREE.Vector3, spread = 1) {
     const k = Math.ceil(spread * 4) / 4;
     this.mesh.scale.set(k, 1, k);
     const cell = (SIZE / CELLS) * k;

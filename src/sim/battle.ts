@@ -120,7 +120,7 @@ export const FLEET: Entry[] = [
     names: ['Yamato', 'Musashi'],
     blurb: 'The heaviest battleship ever built. Nine 18-inch guns, each shell a ton and a third, and ten smaller mounts that pick their own targets. Nothing under sail can hurt her, or outrun her, or survive being run down by her.',
     stubbornness: 1.3,
-    ai: { aimError: 0.02, reaction: 0.5, preferRange: 750 },
+    ai: { aimError: 0.02, reaction: 0.5, preferRange: 1800 },
   },
 ];
 
@@ -128,10 +128,17 @@ export const entry = (id: SpecId) => FLEET.find((e) => e.id === id)!;
 
 export type Outcome = 'won' | 'lost' | 'parted';
 
-export const MAX_ENEMIES = 12;
+export const MAX_ENEMIES = 60;
+
+/** A mixed fleet of any size, with the great ships leading. */
+export function fleetOf(n: number): SpecId[] {
+  const line: SpecId[] = ['victory', 'seventyfour', 'seventyfour', 'frigate', 'threedecker', 'seventyfour', 'agamemnon', 'frigate32', 'seventyfour', 'heavy', 'sloop', 'corvette'];
+  return Array.from({ length: n }, (_, i) => line[i % line.length]);
+}
 
 /** Invented names for the rest of a squadron, once the first of each type has hers. */
-const MORE_NAMES = ['Aurora', 'Santa Lucía', 'Tempête', 'Fulgor', 'Intrépida', 'Corsaire', 'Bellona', 'Audaz', 'Tritone', 'Minerve', 'Argonauta', 'Vengadora'];
+const MORE_NAMES =
+  'Aurora|Santa Lucía|Tempête|Fulgor|Intrépida|Corsaire|Bellona|Audaz|Tritone|Minerve|Argonauta|Vengadora|Borée|Centella|Alcyon|Esperanza|Galatea|Redentor|Diligente|Mistral|Estrella|Foudre|Hércules|Iris|Júpiter|Lion d’Or|Medusa|Neptuno|Orient|Perla|Quimera|Relámpago|San Telmo|Thétis|Urania|Valeroso|Zéphyr|Atrevida|Belle Étoile|Castor|Dragón|Éclair|Fénix|Gloriosa|Invencible|Junon|Liebre|Marte|Nereida|Océan|Pollux|Reina|Santa Bárbara|Soleil|Triunfante|Vulcano|Victorieuse|Atlante|Concordia|Hespérie'.split('|');
 
 export interface Battle {
   world: World;
@@ -151,7 +158,8 @@ export function createBattle(ownId: SpecId, foes: SpecId | SpecId[], seed: numbe
   const where = wrap(world.wind.from + rng.range(-1, 1) + (rng.chance(0.5) ? Math.PI : 0));
   const ids = (Array.isArray(foes) ? foes : [foes]).slice(0, MAX_ENEMIES);
   // Battleships open fire at a distance where the others are specks.
-  const dist = rng.range(380, 430) * (isModern([ownId, ...ids]) ? 2.6 : 1);
+  const dist = rng.range(380, 430) * (isModern([ownId, ...ids]) ? 8 : 1);
+  const file = Math.max(4, Math.ceil(Math.sqrt(ids.length)));
   const longest = Math.max(...ids.map((id) => SPECS[id].length));
   const ex = Math.sin(where) * dist;
   const ez = -Math.cos(where) * dist;
@@ -172,8 +180,8 @@ export function createBattle(ownId: SpecId, foes: SpecId | SpecId[], seed: numbe
     const e = entry(id);
     const name = used.has(e.names[1]) ? spare.shift()! : e.names[1];
     used.add(name);
-    const astern = (i % 4) * Math.max(105, longest * 1.3);
-    const out = Math.floor(i / 4) * Math.max(110, longest) * away;
+    const astern = (i % file) * Math.max(105, longest * 1.3);
+    const out = Math.floor(i / file) * Math.max(110, longest) * away;
     const at = { x: ex - ahead.x * astern + abeam.x * out, z: ez - ahead.z * astern + abeam.z * out, heading };
     const ship = createShip(2 + i, 1, name, SPECS[id], at, rng);
     ship.stubbornness = e.stubbornness;

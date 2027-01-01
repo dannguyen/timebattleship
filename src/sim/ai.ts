@@ -74,7 +74,9 @@ export function createCaptain(opts: AiOptions): Controller {
 
     thinkIn -= dt;
     if (thinkIn <= 0 || !plan) {
-      thinkIn = 0.5;
+      // Far off there is time to ponder, and a big fleet takes turns so they don't all think on the same tick.
+      const turn = !plan && world.ships.length > 14 ? (opts.seed * 0.137) % 1 : 0;
+      thinkIn = (dist > 900 && world.ships.length > 14 ? 1.5 : 0.5) + Math.abs(turn);
       plan = choosePlan(world, me, foe, fleeing, prefer, plan);
     }
     // Caught in irons: stop scheming and let her fall off onto the nearer tack.

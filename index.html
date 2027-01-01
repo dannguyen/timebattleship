@@ -58,15 +58,16 @@
         <button id="pause" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z" /></svg></button>
         <button id="fast">3×</button>
       </div>
+      <div id="spot" hidden><span class="desk">Aim in here. <kbd>Q</kbd> next ship</span></div>
       <div id="pointers"></div>
     </div>
 
     <main id="menu">
       <h1>Weather Gauge</h1>
-      <p class="lede">Choose your ship, then add up to twelve enemies.</p>
+      <p class="lede">Choose your ship, then add up to sixty enemies.</p>
       <div id="picker">
         <section id="own"><h2>You command</h2><div class="ships"></div><p class="about"></p></section>
-        <section id="foes"><h2>You meet</h2><div class="ships"></div><p class="about"></p></section>
+        <section id="foes"><h2>You meet</h2><div id="presets"><button data-n="8">8 ships</button><button data-n="24">24</button><button data-n="60">60</button><button data-n="0">None</button></div><div class="ships"></div><p class="about"></p></section>
       </div>
       <button id="fight">Clear for action</button>
       <dl class="touch">
@@ -85,10 +86,11 @@
         <div><dt>Click or <kbd>Space</kbd></dt><dd>Fire the whole broadside</dd></div>
         <div><dt>Right-click or <kbd>F</kbd></dt><dd>Rolling fire, slower but truer</dd></div>
         <div><dt><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></dt><dd>Choose what to load</dd></div>
+        <div><dt><kbd>Q</kbd></dt><dd>Next target</dd></div>
         <div><dt>Wheel, or <kbd>−</kbd> <kbd>+</kbd></dt><dd>Zoom</dd></div>
         <div><dt><kbd>P</kbd> <kbd>M</kbd> <kbd>T</kbd></dt><dd>Pause, mute, hold to speed up time</dd></div>
       </dl>
-      <p class="advice">You can’t sail into the shaded part of the wind rose, and a slow tack will leave you stuck there. Steamers don’t care about the wind until they lose their paddle wheels. Only the heaviest guns, close in, can hurt an ironclad, and only a battleship can hurt a battleship. Her high explosive is for wooden ships; armour-piercing goes straight through them. Shot through the stern does the most harm. Shells hit as hard at long range as close to, so if you have them, stand off. Ships from before the 1780s fire by slow match, so their guns go off late: give the order early. The aiming ring moves as the ship rolls, so fire when it crosses her.</p>
+      <p class="advice">You can’t sail into the shaded part of the wind rose, and a slow tack will leave you stuck there. Steamers don’t care about the wind until they lose their paddle wheels. Only the heaviest guns, close in, can hurt an ironclad, and only a battleship can hurt a battleship. Her high explosive is for wooden ships; armour-piercing goes straight through them. She opens fire from miles off: aim in the target view, and lay the ring on the gold diamond, where your target will be when the shells come down. Shot through the stern does the most harm. Shells hit as hard at long range as close to, so if you have them, stand off. Ships from before the 1780s fire by slow match, so their guns go off late: give the order early. The aiming ring moves as the ship rolls, so fire when it crosses her.</p>
     </main>
 
     <div id="verdict" role="dialog" aria-labelledby="verdict-title" hidden>

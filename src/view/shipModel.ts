@@ -640,6 +640,20 @@ export class ShipModel {
     if (gun >= 0) this.recoil[side][gun] = 1;
   }
 
+  private plain = false;
+  /** Seen small in a crowd, she does without rigging, gun barrels, flag and fine shadows. */
+  setPlain(on: boolean) {
+    if (on === this.plain) return;
+    this.plain = on;
+    this.root.traverse((o) => {
+      if (o instanceof THREE.LineSegments || o instanceof THREE.InstancedMesh || o === this.flag) o.visible = !on;
+      if (o instanceof THREE.Mesh) {
+        o.userData.cast ??= o.castShadow;
+        o.castShadow = o.userData.cast && !on;
+      }
+    });
+  }
+
   update(dt: number, wind: Wind, ocean: Ocean) {
     const s = this.ship;
     const spec = s.spec;
@@ -700,8 +714,8 @@ export class ShipModel {
       });
     });
     this.small.forEach((g, i) => (g.rotation.y = -(s.secondary[i].bearing - s.heading)));
-    for (const side of [-1, 1] as const) this.drawGuns(side, dt);
-    this.drawFlag(dt, to);
+    if (!this.plain) for (const side of [-1, 1] as const) this.drawGuns(side, dt);
+    if (!this.plain) this.drawFlag(dt, to);
   }
 
   private fall(m: MastView, dt: number, to: number) {

@@ -1,9 +1,9 @@
 import { createCaptain } from './sim/ai';
-import { FLEET, MAX_ENEMIES, createBattle, entry, outcome, type Battle, type Outcome } from './sim/battle';
+import { FLEET, MAX_ENEMIES, createBattle, entry, fleetOf, outcome, type Battle, type Outcome } from './sim/battle';
 import { TUNING, type AmmoId } from './sim/config';
-import { masked, sideOf, solve } from './sim/gunnery';
+import { leadOn, masked, sideOf, solve } from './sim/gunnery';
 import { bearing, clamp } from './sim/math';
-import { loadedFrac, portsShut, pressure, type Ship } from './sim/ship';
+import { loadedFrac, longArm, portsShut, pressure, type Ship } from './sim/ship';
 import { ERAS, SPECS, broadsideWeight, gunCount, type SpecId } from './sim/specs';
 import type { WorldEvent } from './sim/world';
 import { Sound } from './view/audio';
@@ -27,7 +27,7 @@ let mode: Mode = 'menu';
 let battle: Battle;
 let own: SpecId = 'yamato';
 /** Who you meet, in the order they were added. */
-let foes: SpecId[] = ['victory', 'threedecker', 'seventyfour', 'seventyfour', 'seventyfour', 'frigate', 'frigate32', 'frigate32'];
+let foes: SpecId[] = fleetOf(touch ? 24 : 40);
 let lastFoe: SpecId = 'victory';
 /** The enemy you're dealing with: the panel, the camera and touch aiming all go by her. */
 let target: Ship;
@@ -156,6 +156,12 @@ for (const list of ['#own', '#foes']) {
     }
   }
 }
+for (const b of document.querySelectorAll<HTMLElement>('#presets button'))
+  b.onclick = () => {
+    foes = fleetOf(Number(b.dataset.n));
+    lastFoe = foes[0] ?? lastFoe;
+    drawPicker();
+  };
 $('#fight').onclick = startBattle;
 $('#again').onclick = startBattle;
 $('#back').onclick = showMenu;
@@ -178,6 +184,7 @@ addEventListener('keydown', (e) => {
   const pick = /^Digit([1-9])$/.exec(e.code);
   const ammo = pick && battle.player.spec.ammo[+pick[1] - 1];
   if (ammo) setAmmo(ammo);
+  if (e.code === 'KeyQ') nextTarget();
   if (e.code === 'Space') fire(false);
   if (e.code === 'KeyF') fire(true);
 });
@@ -223,18 +230,23 @@ const nearestTo = (p: { x: number; z: number }, ships: Ship[]) => {
 function updateAim() {
   const { player } = battle;
   const left = fightingEnemies();
+  const far = longArm(player.spec);
   if (touch) {
     // Once she's beaten, the guns go to the nearest of her friends.
     if (target.status !== 'fighting' && left.length) {
-      target = nearestTo(player, left)!;
+      target = nearestTo(far ? target : player, left)!;
       if (follow) follow = { x: 0, z: 0 };
     }
-    player.cmd.aim = follow ? { x: target.x + follow.x, z: target.z + follow.z } : scene.pick(mouse.x, mouse.y);
+    // A battleship's fire control works out the lead. Everyone else judges it by eye.
+    const at = far ? leadOn(player, target, player.ammo) : target;
+    player.cmd.aim = follow ? { x: at.x + follow.x, z: at.z + follow.z } : scene.pick(mouse.x, mouse.y);
     return;
   }
   const aim = (player.cmd.aim = scene.pick(mouse.x, mouse.y));
+  if (far && target.status !== 'fighting' && left.length) target = nearestTo(target, left)!;
   const near = nearestTo(aim, left);
-  if (!near || near === target) return;
+  // In the target view, a near thing is only a near thing.
+  if (!near || near === target || scene.inSpot(mouse.x, mouse.y)) return;
   // Pointing at a ship picks her out. Otherwise stay with the last one.
   if (target.status !== 'fighting' || Math.hypot(near.x - aim.x, near.z - aim.z) < scene.reach) target = near;
 }
@@ -245,6 +257,10 @@ function aimByTouch(e: PointerEvent) {
   mouse.y = e.clientY;
   if (mode !== 'battle') return;
   const p = scene.pick(mouse.x, mouse.y);
+  if (scene.inSpot(mouse.x, mouse.y)) {
+    follow = { x: p.x - target.x, z: p.z - target.z };
+    return;
+  }
   const near = nearestTo(p, fightingEnemies()) ?? target;
   const off = { x: p.x - near.x, z: p.z - near.z };
   follow = Math.hypot(off.x, off.z) < scene.reach ? off : null;
@@ -326,7 +342,10 @@ function report(events: WorldEvent[]) {
   const mine = (s: Ship) => s === player;
   let raked = 0;
   let raking = 0;
+  // In a great fleet, only the ship you're watching gets the small news.
+  const minor = (s: Ship) => enemies.length <= 12 || mine(s) || s === target;
   for (const e of events) {
+    if ((e.type === 'mast' || e.type === 'rudder' || e.type === 'wheel' || e.type === 'ablaze') && !minor(e.ship)) continue;
     if (e.type === 'hit' && e.result.kind === 'rake') mine(e.ship) ? raked++ : raking++;
     if (e.type === 'hit' && e.result.kind === 'armour') mine(e.ship) ? bounced.me++ : bounced.foe++;
     // When she blows up, the masts go without saying.
@@ -397,6 +416,18 @@ function finish(o: Outcome) {
   $('#again').focus({ preventScroll: true });
 }
 
+/** The target view comes up when a battleship's target is out at a distance, and goes when she's close. */
+const spot = $('#spot');
+function showSpot() {
+  const { player } = battle;
+  const far = mode === 'battle' && longArm(player.spec) && target.status !== 'sunk';
+  const d = Math.hypot(target.x - player.x, target.z - player.z);
+  const on = far && d > (spot.hidden ? 900 : 700);
+  if (spot.hidden === on) spot.hidden = !on;
+  scene.setSpot(on ? spot.getBoundingClientRect() : null, target);
+  scene.showLead(far && target.status === 'fighting' ? leadOn(player, target, player.ammo) : null);
+}
+
 let last = performance.now();
 let owed = 0;
 function frame(now: number) {
@@ -420,8 +451,9 @@ function frame(now: number) {
   if (mode !== 'menu') {
     report(events);
     hud.update(player, target, world.wind);
-    hud.track(target, (e) => scene.project(e.x, e.z));
+    hud.track(target, (e) => scene.project(e.x, e.z), player);
   }
+  showSpot();
   const fighting = mode === 'battle' && player.status === 'fighting' && !ended;
   const side = sideOf(player, player.cmd.aim);
   scene.showAim(fighting ? player : null, side, fighting ? solve(player, side, player.cmd.aim, player.ammo) : null, player.ammo, loadedFrac(player, side));

@@ -150,6 +150,7 @@ export class Hud {
     this.shown = null;
     const many = enemies.length > 1;
     $('#foe-fleet').hidden = !many;
+    $('#foe-fleet').classList.toggle('dense', enemies.length > 20);
     $('#foe-fleet').replaceChildren(...enemies.map(() => document.createElement('i')));
     $('#pointers').replaceChildren(...enemies.map(() => document.createElement('b')));
     $('#log').replaceChildren();
@@ -157,6 +158,11 @@ export class Hud {
   }
 
   say(text: string, tone: 'good' | 'bad' | 'plain' = 'plain') {
+    const last = this.lines[this.lines.length - 1];
+    if (last?.el.textContent === text) {
+      last.until = performance.now() + 6500;
+      return;
+    }
     const el = document.createElement('p');
     el.textContent = text;
     el.className = tone;
@@ -217,9 +223,13 @@ export class Hud {
   }
 
   /** A pointer at the screen edge for every enemy out of view, and one over the ship you're aiming at. */
-  track(target: Ship, project: (s: Ship) => { x: number; y: number }) {
-    // Stay clear of the corner panels.
-    const padX = Math.min(300, innerWidth * 0.25);
+  track(target: Ship, project: (s: Ship) => { x: number; y: number }, player: Ship) {
+    // Stay clear of the corner panels, and the target view when it's up.
+    const spotting = !$('#spot').hidden;
+    const padX = Math.min(spotting ? 380 : 300, innerWidth * 0.3);
+    // A pointer each for a big fleet would be a hedgehog, so only the nearest get one.
+    const far = (s: Ship) => Math.hypot(s.x - player.x, s.z - player.z);
+    const cut = this.enemies.filter((s) => s.status === 'fighting').map(far).sort((a, b) => a - b)[7] ?? Infinity;
     const padY = Math.min(190, innerHeight * 0.25);
     const cx = innerWidth / 2;
     const cy = innerHeight / 2;
@@ -228,7 +238,7 @@ export class Hud {
       const p = project(s);
       const inside = p.x > 0 && p.x < innerWidth && p.y > 0 && p.y < innerHeight;
       const marked = s === target && this.enemies.length > 1;
-      e.hidden = s.status !== 'fighting' || (inside && !marked);
+      e.hidden = s.status !== 'fighting' || (inside && !marked) || (s !== target && (far(s) > cut || (spotting && far(s) > 900)));
       if (e.hidden) return;
       e.dataset.s = s === target ? 'target' : 'other';
       if (inside) {
