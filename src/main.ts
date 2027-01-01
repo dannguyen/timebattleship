@@ -229,7 +229,7 @@ addEventListener('contextmenu', (e) => e.preventDefault());
 const zoomBy = (k: number) => scene.zoomBy(k);
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault();
-  zoomBy(Math.exp(clamp(e.deltaY, -120, 120) * 0.0016));
+  zoomBy(Math.exp(clamp(e.deltaY, -120, 120) * 0.0022));
 }, { passive: false });
 
 const fightingEnemies = () => battle.enemies.filter((e) => e.status === 'fighting');

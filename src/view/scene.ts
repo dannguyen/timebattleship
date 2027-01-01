@@ -139,7 +139,7 @@ export class Scene {
   }
 
   zoomBy(k: number) {
-    this.zoom = clamp(this.zoom * k, this.vast ? 400 : 190, this.vast ? 2600 : 950);
+    this.zoom = clamp(this.zoom * k, this.vast ? 130 : 90, this.vast ? 4000 : 1400);
   }
 
   /** How near a ship you have to point to mean her. */
@@ -491,7 +491,7 @@ export class Scene {
       const dx = other.x - subject.x;
       const dz = other.z - subject.z;
       const d = Math.hypot(dx, dz) || 1;
-      const pull = Math.min(d * 0.4, this.zoomNow * (this.vast ? 0.24 : 0.15)) * clamp(2.6 - d / Math.max(260, this.zoomNow * 0.54), 0, 1);
+      const pull = Math.min(d * 0.4, this.zoomNow * (this.vast ? 0.24 : 0.15)) * clamp(2.6 - d / Math.max(260, this.zoomNow * 0.54), 0, 1) * clamp((this.zoomNow - 140) / 220, 0, 1); // close in, stay on our own ship
       // On a portrait phone there's little width to give away.
       const across = this.zoomNow * 0.1 * this.camera.aspect;
       lean.x = clamp((dx / d) * pull, -across, across);
@@ -512,9 +512,12 @@ export class Scene {
       Math.sin(PITCH) * this.zoomNow,
       this.focus.z + Math.cos(PITCH) * this.zoomNow + Math.cos(t * 53) * jolt,
     );
-    this.camera.lookAt(this.focus.x, 0, this.focus.z);
+    // Close in, look at the deck and rigging rather than the waterline.
+    const up = 9 * clamp(1 - (this.zoomNow - 90) / 250, 0, 1);
+    this.camera.position.y += up;
+    this.camera.lookAt(this.focus.x, up, this.focus.z);
 
-    const span = clamp(this.zoomNow * 0.62, 150, 1500);
+    const span = clamp(this.zoomNow * 0.62, 75, 1500);
     const cam = this.sun.shadow.camera;
     if (Math.abs(cam.right - span) > 4) {
       cam.left = cam.bottom = -span;
@@ -543,7 +546,9 @@ export class Scene {
       const seen =
         Math.hypot(s.x - this.focus.x, s.z - this.focus.z) < view + s.spec.length ||
         (!!this.spot && Math.hypot(s.x - this.spotFocus.x, s.z - this.spotFocus.z) < 520);
-      m.setPlain(this.handheld && this.zoomNow > 1500 && this.models.size > 16 && s.spec.form === 'timber');
+      // A wooden ship's small work is lost from far off. The battleship is big enough to show hers.
+      m.setFine(s.spec.form === 'steel' ? !this.handheld || this.zoomNow < 1500 : this.zoomNow < (this.handheld && s !== subject ? 750 : 1050));
+      m.setPlain(this.handheld && s !== subject && this.zoomNow > 1100 && this.models.size > 16 && s.spec.form === 'timber');
       if (seen) m.update(simDt, world.wind, this.ocean);
       else m.root.visible = false;
     }
