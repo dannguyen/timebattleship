@@ -6,6 +6,7 @@ import { clamp, wrap } from '../sim/math';
 import { sideOf } from '../sim/gunnery';
 import { portsShut, type Ship, type Side, type Wind } from '../sim/ship';
 import { halfWidth, tierCount, type SecondarySpec, type ShipSpec, type TurretSpec } from '../sim/specs';
+import { steelSheer } from './deck';
 import { crewSpots, figure, hullDetail, mastDetail, sailMap, shipsBoat } from './details';
 import type { Ocean } from './ocean';
 import { SPAR, box, lift, paint, sheer, spar, v, sternTop } from './shapes';
@@ -192,12 +193,6 @@ function buildRaft(spec: ShipSpec, liv: Livery): THREE.BufferGeometry {
   parts.push(spar(v(0, d, L * 0.45), v(0, d + 8, L * 0.45), 0.12, 0.07));
   return mergeGeometries(parts);
 }
-
-/** The battleship's deck climbs towards the bow. */
-const steelSheer = (spec: ShipSpec, f: number) => {
-  const t = f / (spec.length / 2);
-  return t > 0 ? 3.4 * Math.pow(t, 2.2) : 0.5 * t * t;
-};
 
 /** A steel hull with a wooden deck, a tower of bridges, and a raked funnel. */
 function buildSteel(spec: ShipSpec, liv: Livery): THREE.BufferGeometry {
@@ -421,6 +416,7 @@ export class ShipModel {
   private fine: THREE.Object3D[] = [];
   private crew!: THREE.InstancedMesh;
   private hands = 0;
+  private spots: ReturnType<typeof crewSpots>;
   private pennant: THREE.Object3D | null = null;
   private hull: THREE.Mesh;
   private small3: THREE.Mesh;
@@ -445,7 +441,7 @@ export class ShipModel {
     small.receiveShadow = true;
     this.small3 = small;
     const ropes = new THREE.LineSegments(lines, new THREE.LineBasicMaterial({ color: spec.form === 'steel' ? 0xb9c0c2 : 0x1b1612, transparent: true, opacity: 0.6 }));
-    const spots = crewSpots(spec);
+    const spots = (this.spots = crewSpots(spec));
     this.hands = spots.length;
     this.crew = new THREE.InstancedMesh(figure(), wood, spots.length);
     const dress = (spec.form === 'timber' ? ['#ffffff', '#8ea2d6', '#e39a86', '#d8c79a', '#6f82b5'] : ['#ffffff', '#e9ecef', '#5f6f92']).map((c) => new THREE.Color(c));
@@ -746,6 +742,17 @@ export class ShipModel {
   kick(side: Side, gun: number) {
     // The smaller mounts keep no recoil.
     if (gun >= 0) this.recoil[side][gun] = 1;
+  }
+
+  /** Hands near you on deck step back to let you by. Call with null once you've gone. */
+  makeWay(you: { f: number; s: number } | null) {
+    this.spots.forEach(([x, y, z, turn], i) => {
+      const [dx, dz] = you ? [x - you.s, z + you.f] : [0, 0];
+      const d = Math.hypot(dx, dz) || 1;
+      const k = you && d < 1.3 ? 1.3 / d - 1 : 0;
+      this.crew.setMatrixAt(i, new THREE.Matrix4().makeRotationY(turn).setPosition(x + dx * k, y, z + dz * k));
+    });
+    this.crew.instanceMatrix.needsUpdate = true;
   }
 
   private plain = false;

@@ -896,3 +896,26 @@ body:not([data-view='map']):not(.touching) #mine {
   background: #4a3a38;
   cursor: default;
 }
+/* Whether you're at the helm or on your feet. */
+#footing {
+  position: absolute;
+  left: 16px;
+  bottom: 142px;
+  display: none;
+  width: 184px;
+  padding: 7px 12px;
+  background: var(--panel);
+  border-radius: 4px;
+  font-size: 14px;
+  line-height: 1.7;
+}
+#footing b {
+  display: block;
+}
+body[data-view='deck'] #footing {
+  display: block;
+}
+body.walking .helm,
+body:not(.walking) .afoot {
+  display: none;
+}

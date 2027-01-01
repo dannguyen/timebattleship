@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp } from '../sim/math';
 import { halfWidth, tierCount, type ShipSpec } from '../sim/specs';
+import { lightGuns } from './deck';
 import { SPAR, box, lift, paint, sheer, spar, v, sternTop } from './shapes';
+import { quarterRail } from './walk';
 import type { Livery } from './shipModel';
 
 /* The small work on a ship: port lids, anchors, boats, rails, rigging and people. */
@@ -211,9 +213,9 @@ function timber(spec: ShipSpec, liv: Livery, lines: Lines): Solid[] {
   // Hammocks stowed in the nettings along the waist, as a breastwork.
   for (let f = -L * 0.17; f < L * 0.26; f += 1.15)
     for (const s of [1, -1]) parts.push(box(0.5, 0.55, 0.95, s * (hw(f) * 0.92 - 0.05), at(f) + 1.45, -f, '#d9cfb4'));
-  // Quarterdeck rail, with posts.
+  // Quarterdeck rail, with posts, and a way up at each side.
   const qd = -L * 0.215;
-  const wide = hw(qd) * 0.88;
+  const wide = quarterRail(spec);
   parts.push(box(wide * 2, 0.14, 0.2, 0, at(-L * 0.24) + 1.25, -qd, GILT));
   for (let i = -4; i <= 4; i++) parts.push(box(0.14, 1.2, 0.14, (i / 4) * wide, at(-L * 0.24) + 0.65, -qd, liv.trim));
 
@@ -321,13 +323,11 @@ function steel(spec: ShipSpec, liv: Livery, lines: Lines): Solid[] {
   parts.push(surface(cable, SEAM));
 
   // Triple light guns in open tubs, wherever there's room.
-  for (const s of [1, -1])
-    for (let f = -62; f <= 44; f += 6.5) {
-      const x = s * (edge(f) - 2.6);
-      if (!clear(x, f, 1.9)) continue;
-      parts.push(drum(1.7, 0.95, x, top(f) + 0.45, -f, liv.trim, 14), drum(1.45, 0.1, x, top(f) + 0.95, -f, SEAM, 14), box(1.5, 0.8, 0.15, x + s * 0.5, top(f) + 1.3, -f, liv.hull).rotateY(0));
-      for (const q of [-0.35, 0, 0.35]) parts.push(spar(v(x, top(f) + 1.2, -f + q), v(x + s * 2.3, top(f) + 2.6, -f + q), 0.1, 0.07, DARK));
-    }
+  for (const { f, s: x } of lightGuns(spec)) {
+    const s = Math.sign(x);
+    parts.push(drum(1.7, 0.95, x, top(f) + 0.45, -f, liv.trim, 14), drum(1.45, 0.1, x, top(f) + 0.95, -f, SEAM, 14), box(1.5, 0.8, 0.15, x + s * 0.5, top(f) + 1.3, -f, liv.hull).rotateY(0));
+    for (const q of [-0.35, 0, 0.35]) parts.push(spar(v(x, top(f) + 1.2, -f + q), v(x + s * 2.3, top(f) + 2.6, -f + q), 0.1, 0.07, DARK));
+  }
 
   // Foredeck and quarterdeck: capstans, bollards, hatches, vents, anchors and the crest.
   for (const s of [1, -1]) {
