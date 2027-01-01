@@ -38,14 +38,14 @@ function play(own: SpecId, opponent: SpecId, seed: number) {
 }
 
 /** Plays eight seeded battles and checks they are real fights that end. Set VERBOSE=1 to see the results. */
-export function match(own: SpecId, opponent: SpecId) {
+export function match(own: SpecId, opponent: SpecId, leastShots = 6) {
   it(`${own} against ${opponent} comes to a conclusion`, () => {
     const games = [1, 2, 3, 4, 5, 6, 7, 8].map((s) => play(own, opponent, s));
     if (import.meta.env.VERBOSE) console.table(games);
     const decided = games.filter((g) => g.result === 'won' || g.result === 'lost');
     expect(decided.length).toBeGreaterThanOrEqual(5);
     for (const g of games) {
-      expect(g.fired).toBeGreaterThan(5);
+      expect(g.fired).toBeGreaterThanOrEqual(leastShots);
       expect(g.irons).toBeLessThan(0.25);
     }
   }, 120_000);

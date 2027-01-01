@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { AMMO, TUNING, type AmmoId } from '../sim/config';
 import type { Solution } from '../sim/gunnery';
 import { clamp, forward, starboard } from '../sim/math';
-import { maxRange, type Ship, type Side } from '../sim/ship';
+import { longArm, maxRange, type Ship, type Side } from '../sim/ship';
 import type { Era } from '../sim/specs';
 import type { World, WorldEvent } from '../sim/world';
 import { Ocean } from './ocean';
@@ -29,6 +29,10 @@ const LIVERIES: Record<Era, Livery[]> = {
     { hull: '#25282b', wale: '#25282b', stripe: '#3a3e42', trim: '#4a4f54', sail: '#f4ecd8', flag: ['#1e4f86', '#f4ead0'] },
     { hull: '#2c2624', wale: '#2c2624', stripe: '#453b37', trim: '#7d241c', sail: '#dccdb0', flag: ['#b3271e', '#f0c542'] },
   ],
+  5: [
+    { hull: '#6f787d', wale: '#6f787d', stripe: '#596166', trim: '#838c90', sail: '#f4ecd8', flag: ['#1e4f86', '#f4ead0'] },
+    { hull: '#6b6862', wale: '#6b6862', stripe: '#56534e', trim: '#857f74', sail: '#dccdb0', flag: ['#b3271e', '#f0c542'] },
+  ],
 };
 
 const PITCH = 50 * (Math.PI / 180);
@@ -36,7 +40,7 @@ const MAX_SHOTS = 2000;
 
 export class Scene {
   readonly renderer: THREE.WebGLRenderer;
-  readonly camera = new THREE.PerspectiveCamera(30, 1, 10, 3000);
+  readonly camera = new THREE.PerspectiveCamera(30, 1, 10, 9000);
   private scene = new THREE.Scene();
   private sun = new THREE.DirectionalLight(0xffe2b8, 3.1);
   private ocean = new Ocean();
@@ -52,6 +56,8 @@ export class Scene {
   private wakeClock = 0;
   private calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   zoom = 480;
+  /** A battleship is five times the length of a frigate and fights ten times as far off. */
+  private vast = false;
   private zoomNow = 620;
   /** Narrow screens stand further off, so both ships still fit across. */
   private standoff = 1;
@@ -106,6 +112,21 @@ export class Scene {
       this.scene.add(m.root);
     }
     this.focus.set(subject.x, 0, subject.z);
+    const vast = longArm(subject.spec);
+    if (vast !== this.vast) {
+      this.vast = vast;
+      this.zoom = vast ? 1900 : 480;
+      this.zoomNow = this.zoom * this.standoff;
+    }
+  }
+
+  zoomBy(k: number) {
+    this.zoom = clamp(this.zoom * k, this.vast ? 400 : 190, this.vast ? 2600 : 950);
+  }
+
+  /** How near a ship you have to point to mean her. */
+  get reach() {
+    return Math.max(70, this.zoomNow * 0.09);
   }
 
   /** Where a screen point meets the sea. */
@@ -127,18 +148,23 @@ export class Scene {
   handle(events: WorldEvent[], world: World, playerId: number) {
     for (const e of events) {
       if (e.type === 'gun') {
-        this.fireGun(e.x, e.y, e.z, e.bearing);
+        this.fireGun(e.x, e.y, e.z, e.bearing, e.gun < 0 ? 0.8 : bulk(e.weight));
+        if (e.weight > 500) this.sound.explosion(this.earshot(e.x, e.z) + 250);
         this.models.get(e.ship.id)?.kick(e.side, e.gun);
         this.sound.gun(this.earshot(e.x, e.z));
         if (e.ship.id === playerId) this.shake = Math.min(1, this.shake + 0.09);
       } else if (e.type === 'splash') {
-        this.splash(e.x, e.z, e.big ? 1 : 0.35);
+        this.splash(e.x, e.z, e.big ? bulk(e.weight) : 0.35);
         if (e.big) this.sound.splash(this.earshot(e.x, e.z));
       } else if (e.type === 'hit') {
         this.splinters(e.x, e.y, e.z, e.result.kind, world);
-        if (e.result.exploded) this.blast(e.x, e.y + 1, e.z, 1);
+        if (e.result.exploded) this.blast(e.x, e.y + 1, e.z, bulk(e.weight));
+        if (e.result.exploded && e.weight > 500) this.sound.explosion(this.earshot(e.x, e.z));
         if (e.result.kind !== 'rig' && e.result.kind !== 'deck') e.result.kind === 'armour' ? this.sound.clang(this.earshot(e.x, e.z)) : this.sound.hit(this.earshot(e.x, e.z));
         if (e.ship.id === playerId && e.result.kind !== 'deck') this.shake = Math.min(1, this.shake + 0.12);
+      } else if (e.type === 'airburst') {
+        this.shower(e.x, e.y, e.z);
+        this.sound.hit(this.earshot(e.x, e.z));
       } else if (e.type === 'explode') {
         for (let i = 0; i < 7; i++) {
           const q = (i / 6 - 0.5) * e.ship.spec.length * 0.8;
@@ -157,27 +183,44 @@ export class Scene {
   private puffs = 11;
   private earshot = (x: number, z: number) => Math.hypot(x - this.focus.x, z - this.focus.z);
 
-  private fireGun(x: number, y: number, z: number, brg: number) {
+  /** A Type 3 shell opening: a cone of burning fragments falling on everything below. */
+  private shower(x: number, y: number, z: number) {
+    const r = Math.random;
+    this.flash.add({ x, y, z, life: 0.25, size: 14, grow: 20, alpha: 1, color: [1, 0.85, 0.6] });
+    for (let i = 0; i < 55; i++) {
+      const a = r() * Math.PI * 2;
+      const out = Math.sqrt(r()) * 42;
+      this.flash.add({
+        x, y, z, vx: Math.cos(a) * out, vy: 6 - r() * 12, vz: Math.sin(a) * out, gravity: 9, drag: 0.25,
+        life: 1.3 + r() * 1.1, size: 1.5, grow: -0.4, alpha: 1, color: [1, 0.55 + r() * 0.35, 0.25],
+      });
+    }
+    for (let i = 0; i < 8; i++)
+      this.smoke.add({ x, y, z, vx: (r() - 0.5) * 30, vy: r() * 5, vz: (r() - 0.5) * 30, drag: 1.2, windage: 0.8, life: 4 + r() * 3, size: 4, grow: 9, alpha: 0.4, color: [0.8, 0.79, 0.76], fadeIn: 0.04 });
+  }
+
+  /** `k` is the size of the gun: 1 for anything a wooden ship carried. */
+  private fireGun(x: number, y: number, z: number, brg: number, k = 1) {
     const dx = Math.sin(brg);
     const dz = -Math.cos(brg);
     const r = Math.random;
-    this.flash.add({ x: x + dx * 2, y, z: z + dz * 2, life: 0.13, size: 3.4, grow: 2, alpha: 1, color: [1, 0.72, 0.3] });
-    this.flash.add({ x: x + dx * 5, y, z: z + dz * 5, life: 0.09, size: 2.2, grow: 2, alpha: 0.9, color: [1, 0.55, 0.16] });
-    for (let i = 0; i < this.puffs; i++) {
-      const push = 8 + r() * 42;
+    this.flash.add({ x: x + dx * 2, y, z: z + dz * 2, life: 0.13 * Math.sqrt(k), size: 3.4 * k, grow: 2 * k, alpha: 1, color: [1, 0.72, 0.3] });
+    this.flash.add({ x: x + dx * 5 * k, y, z: z + dz * 5 * k, life: 0.09 * Math.sqrt(k), size: 2.2 * k, grow: 2 * k, alpha: 0.9, color: [1, 0.55, 0.16] });
+    for (let i = 0; i < this.puffs * (k > 1 ? 2 : 1); i++) {
+      const push = (8 + r() * 42) * k;
       const g = 0.8 + r() * 0.16;
       this.smoke.add({
         x: x + dx * (1 + r() * 3),
         y: y + r(),
         z: z + dz * (1 + r() * 3),
-        vx: dx * push + (r() - 0.5) * 7,
-        vy: r() * 2.5,
-        vz: dz * push + (r() - 0.5) * 7,
+        vx: dx * push + (r() - 0.5) * 7 * k,
+        vy: r() * 2.5 * k,
+        vz: dz * push + (r() - 0.5) * 7 * k,
         drag: 2.3,
         windage: 0.75,
         life: 4.5 + r() * 6.5,
-        size: 1.2 + r() * 1.4,
-        grow: 6 + r() * 7,
+        size: (1.2 + r() * 1.4) * k,
+        grow: (6 + r() * 7) * Math.sqrt(k),
         alpha: 0.3 + r() * 0.16,
         color: [g, g * 0.97, g * 0.91],
         fadeIn: 0.03,
@@ -204,17 +247,18 @@ export class Scene {
   private splash(x: number, z: number, k: number) {
     const r = Math.random;
     const y = this.ocean.height(x, z);
+    const wide = Math.max(1, k);
     for (let i = 0; i < 9 * k + 1; i++)
       this.spray.add({
-        x: x + (r() - 0.5) * 1.5,
+        x: x + (r() - 0.5) * 1.5 * wide,
         y,
-        z: z + (r() - 0.5) * 1.5,
-        vx: (r() - 0.5) * 4,
-        vy: (9 + r() * 13) * (0.5 + k * 0.5),
-        vz: (r() - 0.5) * 4,
+        z: z + (r() - 0.5) * 1.5 * wide,
+        vx: (r() - 0.5) * 4 * wide,
+        vy: (9 + r() * 13) * (k > 1 ? 1 + (k - 1) * 0.32 : 0.5 + k * 0.5),
+        vz: (r() - 0.5) * 4 * wide,
         gravity: 14,
-        life: 1.1 + r() * 0.7,
-        size: 0.7 + r() * 0.5,
+        life: (1.1 + r() * 0.7) * (k > 1 ? 1.7 : 1),
+        size: (0.7 + r() * 0.5) * wide,
         grow: 1.9 * k,
         alpha: 0.62,
         color: [0.88, 0.94, 0.94],
@@ -296,8 +340,8 @@ export class Scene {
         const g = 0.07 + r() * 0.07;
         if (s.engine > 0.05)
           this.smoke.add({
-            x: s.x + f.x * steam.funnelF, y: s.spec.deckHeight + (s.spec.turret ? 2.2 : 12), z: s.z + f.z * steam.funnelF,
-            vx: f.x * s.speed, vy: 5, vz: f.z * s.speed, drag: 0.5, windage: 0.9, life: 6 + r() * 3, size: 1.1, grow: 6,
+            x: s.x + f.x * steam.funnelF, y: s.spec.deckHeight + { raft: 2.2, steel: 24, timber: 12 }[s.spec.form], z: s.z + f.z * steam.funnelF,
+            vx: f.x * s.speed, vy: 5, vz: f.z * s.speed, drag: 0.5, windage: 0.9, life: 6 + r() * 3, size: s.spec.form === 'steel' ? 3.5 : 1.1, grow: 6,
             alpha: 0.34 * (0.3 + 0.7 * s.engine), color: [g, g, g * 1.05], fadeIn: 0.04,
           });
       }
@@ -341,7 +385,7 @@ export class Scene {
       const dx = other.x - subject.x;
       const dz = other.z - subject.z;
       const d = Math.hypot(dx, dz) || 1;
-      const pull = Math.min(d * 0.4, this.zoomNow * 0.15) * clamp(2.6 - d / 260, 0, 1);
+      const pull = Math.min(d * 0.4, this.zoomNow * (this.vast ? 0.24 : 0.15)) * clamp(2.6 - d / Math.max(260, this.zoomNow * 0.54), 0, 1);
       // On a portrait phone there's little width to give away.
       const across = this.zoomNow * 0.1 * this.camera.aspect;
       lean.x = clamp((dx / d) * pull, -across, across);
@@ -362,13 +406,13 @@ export class Scene {
     );
     this.camera.lookAt(this.focus.x, 0, this.focus.z);
 
-    const span = clamp(this.zoomNow * 0.62, 150, 620);
+    const span = clamp(this.zoomNow * 0.62, 150, 1500);
     const cam = this.sun.shadow.camera;
     if (Math.abs(cam.right - span) > 4) {
       cam.left = cam.bottom = -span;
       cam.right = cam.top = span;
-      cam.near = 50;
-      cam.far = 1600;
+      cam.near = -1400;
+      cam.far = 3000;
       cam.updateProjectionMatrix();
     }
     // Snap the light to whole shadow texels so edges don't crawl as the camera follows.
@@ -378,7 +422,7 @@ export class Scene {
     this.sun.target.position.set(sx, 0, sz);
     this.sun.position.set(sx - 420, 520, sz - 260);
 
-    this.ocean.update(simDt, world.wind, this.focus);
+    this.ocean.update(simDt, world.wind, this.focus, Math.max(1, this.zoomNow / 950));
     for (const m of this.models.values()) m.update(simDt, world.wind, this.ocean);
     if (simDt > 0) this.wakes(world, simDt);
     const wx = -Math.sin(world.wind.from) * 7 * world.wind.strength;
@@ -391,7 +435,7 @@ export class Scene {
       const s = world.shots[i];
       o.position.set(s.x, s.y, s.z);
       o.lookAt(s.x + s.vx, s.y + s.vy, s.z + s.vz);
-      o.scale.setScalar(AMMO[s.ammo].pellets > 1 ? 0.45 : 1);
+      o.scale.setScalar(AMMO[s.ammo].pellets > 1 ? 0.45 : bulk(s.weight));
       o.updateMatrix();
       this.shots.setMatrixAt(i, o.matrix);
     }
@@ -400,6 +444,9 @@ export class Scene {
     this.renderer.render(this.scene, this.camera);
   }
 }
+
+/** How much bigger than a shell gun's its flash, splash and burst should look. */
+const bulk = (weight: number) => clamp(Math.cbrt(weight / 103) * 1.15, 1, 3.6);
 
 /** The firing arc, and an ellipse where the broadside would fall if fired now. It slides in and out with the roll. */
 class AimOverlay {
@@ -445,11 +492,13 @@ class AimOverlay {
     this.group.visible = !!ship && !!sol;
     if (!ship || !sol) return;
     const G = TUNING.gunnery;
-    const turret = !!ship.spec.turret;
+    const turret = ship.spec.turrets.length > 0;
     this.arc.visible = this.edge.visible = !turret;
     this.circle.visible = this.rim.visible = turret;
-    if (ship.spec.turret && ship.spec.turret.blind !== this.blind) {
-      const b = (this.blind = ship.spec.turret.blind);
+    // With turrets fore and aft, something always bears.
+    const blind = ship.spec.turrets.length === 1 ? ship.spec.turrets[0].blind : 0;
+    if (turret && blind !== this.blind) {
+      const b = (this.blind = blind);
       const [from, sweep] = [Math.PI / 2 + b, Math.PI * 2 - b * 2];
       this.circle.geometry.dispose();
       this.rim.geometry.dispose();
@@ -462,12 +511,14 @@ class AimOverlay {
       o.scale.setScalar(maxRange(ammo));
     }
     const range = Math.max(30, sol.landing.range);
-    const long = ((2 * AMMO[ammo].speed ** 2) / G.gravity) * G.sigmaElevation * AMMO[ammo].spread;
-    const wide = (turret ? 6 : ship.spec.length * 0.36) * (1 - G.convergence) + range * G.sigmaBearing * AMMO[ammo].spread;
+    const long = ((2 * AMMO[ammo].speed ** 2) / G.gravity) * G.sigmaElevation * AMMO[ammo].spread * ship.spec.scatter;
+    const wide = (turret ? 6 : ship.spec.length * 0.36) * (1 - G.convergence) + range * G.sigmaBearing * AMMO[ammo].spread * ship.spec.scatter;
     for (const o of [this.fall, this.ring]) {
       o.position.set(sol.landing.x, 1, sol.landing.z);
       o.rotation.y = -sol.bearing;
-      o.scale.set(wide, 1, Math.min(long, range * 0.7));
+      // Type 3 opens over a whole patch of sea.
+      const least = ammo === 'type3' ? TUNING.airburst.radius : turret && longArm(ship.spec) ? 22 : 0;
+      o.scale.set(Math.max(least, wide), 1, Math.max(least, Math.min(long, range * 0.7)));
     }
     const color = !sol.bears ? 0xe5533d : ready > 0.02 ? 0xfff3cf : 0x8fa9ad;
     for (const m of this.mats) m.color.set(color);

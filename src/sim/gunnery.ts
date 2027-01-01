@@ -1,6 +1,7 @@
 import { AMMO, TUNING, type AmmoId } from './config';
 import { bearing, clamp, forward, starboard, wrap, type Rng } from './math';
-import { SIDES, canFire, portsShut, type Gun, type Ship, type Side } from './ship';
+import { SIDES, canFire, portsShut, turretAt, type Gun, type Ship, type Side } from './ship';
+import { isBlind } from './specs';
 
 const G = TUNING.gunnery;
 
@@ -18,6 +19,10 @@ export interface Shot {
   vz: number;
   travelled: number;
   dead: boolean;
+  /** Distance at which a time fuse goes off in the air. */
+  burstAt?: number;
+  /** The last ship this went clean through. */
+  through?: number;
 }
 
 /** Elevation needed to pass through (range, dy). Falls back to 45 degrees when out of reach. */
@@ -44,8 +49,11 @@ export const sideOf = (s: Ship, p: { x: number; z: number }): Side => {
 export const offBeam = (s: Ship, side: Side, p: { x: number; z: number }) =>
   wrap(bearing(p.x - s.x, p.z - s.z) - (s.heading + (side * Math.PI) / 2));
 
-/** Would a turret's guns be pointing over her own pilot house? */
-export const masked = (s: Ship, brg: number) => !!s.spec.turret && Math.abs(wrap(brg - s.heading)) < s.spec.turret.blind;
+/** Would this gun, or every turret she has, be pointing into her own upperworks? */
+export const masked = (s: Ship, brg: number, mount = -1) => {
+  const t = mount < 0 ? s.spec.turrets : [s.spec.turrets[mount]];
+  return t.length > 0 && t.every((k) => isBlind(k, brg - s.heading));
+};
 
 export interface Solution {
   bearing: number;
@@ -58,12 +66,19 @@ export interface Solution {
 }
 
 /** What the battery would do if fired this instant. The player's aiming marker and the guns share this. */
-export function solve(s: Ship, side: Side, aim: { x: number; z: number }, ammo: AmmoId): Solution {
+export function solve(s: Ship, side: Side, aim: { x: number; z: number }, ammo: AmmoId, mount = -1): Solution {
+  const turrets = s.spec.turrets;
+  if (turrets.length && mount < 0) {
+    // Speak for the first turret that can shoot.
+    const all = turrets.map((_, i) => solve(s, side, aim, ammo, i));
+    return all.find((k) => k.bears) ?? all[0];
+  }
   const a = AMMO[ammo];
+  const at = mount < 0 ? s : turretAt(s, mount);
   const off = offBeam(s, side, aim);
-  const wantBrg = bearing(aim.x - s.x, aim.z - s.z);
-  const brg = s.spec.turret ? s.turret : s.heading + (side * Math.PI) / 2 + clamp(off, -G.traverse, G.traverse);
-  const range = Math.max(15, Math.hypot(aim.x - s.x, aim.z - s.z));
+  const wantBrg = bearing(aim.x - at.x, aim.z - at.z);
+  const brg = mount >= 0 ? s.turrets[mount] : s.heading + (side * Math.PI) / 2 + clamp(off, -G.traverse, G.traverse);
+  const range = Math.max(15, Math.hypot(aim.x - at.x, aim.z - at.z));
   const wanted = solveElevation(range, a.aimHeight - s.spec.gunHeight, a.speed);
   // A heeled ship depresses her lee guns and lifts her weather guns.
   const tilt = side * s.heel;
@@ -77,15 +92,15 @@ export function solve(s: Ship, side: Side, aim: { x: number; z: number }, ammo: 
   return {
     bearing: brg,
     elevation,
-    bears: s.spec.turret ? Math.abs(wrap(wantBrg - brg)) < 0.05 && !masked(s, brg) : Math.abs(off) <= G.traverse,
-    landing: { x: s.x + Math.sin(brg) * reach, z: s.z - Math.cos(brg) * reach, range: reach },
+    bears: mount >= 0 ? Math.abs(wrap(wantBrg - brg)) < 0.05 && !masked(s, brg, mount) : Math.abs(off) <= G.traverse,
+    landing: { x: at.x + Math.sin(brg) * reach, z: at.z - Math.cos(brg) * reach, range: reach },
     rollError,
   };
 }
 
 /** Starts the ordered guns' fuses. Returns how many will fire. */
 export function orderFire(s: Ship, side: Side, rolling: boolean, rng: Rng): number {
-  const ready = s.guns[side].filter((g) => canFire(s, side, g));
+  const ready = s.guns[side].filter((g) => canFire(s, side, g) && (g.mount < 0 || solve(s, side, s.cmd.aim, s.ammo, g.mount).bears));
   const fired: number[] = [];
   ready.forEach((g) => {
     // Every deck ripples from forward at the same time.
@@ -101,7 +116,7 @@ export function serveGuns(s: Ship, dt: number, rng: Rng, onFire: (shots: Shot[],
   for (const side of SIDES) {
     for (const g of s.guns[side]) {
       if (g.fuse === null) continue;
-      if (!g.alive || masked(s, s.turret) || (g.deck === 0 && portsShut(s, side))) {
+      if (!g.alive || (g.mount >= 0 && masked(s, s.turrets[g.mount], g.mount)) || (g.deck === 0 && portsShut(s, side))) {
         g.fuse = null;
         continue;
       }
@@ -115,7 +130,7 @@ export function serveGuns(s: Ship, dt: number, rng: Rng, onFire: (shots: Shot[],
         twin.timer = g.timer;
         twin.fuse = null;
       }
-      const sol = solve(s, side, s.cmd.aim, s.ammo);
+      const sol = solve(s, side, s.cmd.aim, s.ammo, g.mount);
       onFire(discharge(s, side, g, sol, rng), g, side, sol.bearing);
     }
   }
@@ -128,17 +143,20 @@ function discharge(s: Ship, side: Side, g: Gun, sol: Solution, rng: Rng): Shot[]
   const reach = side * (s.spec.beam / 2 + (g.pivot ? -1.5 : 0.6));
   let x = s.x + fwd.x * g.f + stb.x * reach;
   let z = s.z + fwd.z * g.f + stb.z * reach;
-  if (s.spec.turret) {
-    // Two muzzles side by side at the turret wall.
-    const out = forward(s.turret);
-    const across = starboard(s.turret);
-    const r = s.spec.turret.radius + 0.6;
-    const k = s.guns[side].indexOf(g) ? 1 : -1;
-    x = s.x + fwd.x * s.spec.turret.f + out.x * r + across.x * k;
-    z = s.z + fwd.z * s.spec.turret.f + out.z * r + across.z * k;
+  if (g.mount >= 0) {
+    // Muzzles side by side, out beyond the turret wall.
+    const t = s.spec.turrets[g.mount];
+    const at = turretAt(s, g.mount);
+    const out = forward(s.turrets[g.mount]);
+    const across = starboard(s.turrets[g.mount]);
+    const r = t.radius + t.barrel;
+    const mates = s.guns[side].filter((k) => k.mount === g.mount);
+    const k = (mates.indexOf(g) - (mates.length - 1) / 2) * t.gap;
+    x = at.x + out.x * r + across.x * k;
+    z = at.z + out.z * r + across.z * k;
   }
   const range = Math.max(40, sol.landing.range);
-  const converge = -side * Math.atan((-g.f * G.convergence) / range);
+  const converge = g.mount >= 0 ? 0 : -side * Math.atan((-g.f * G.convergence) / range);
   const skill = (g.rolling ? G.rollingAccuracy : 1) * a.spread * s.spec.scatter * (1.3 - 0.3 * (s.crew / s.spec.crew));
   // Each deck is laid for its own height.
   const near = Math.min(range, 400);
@@ -153,7 +171,7 @@ function discharge(s: Ship, side: Side, g: Gun, sol: Solution, rng: Rng): Shot[]
       owner: s.id,
       ammo: s.ammo,
       weight: g.shot,
-      shell: g.shell && s.ammo === 'round',
+      shell: g.shell && s.ammo !== 'chain' && s.ammo !== 'grape',
       x,
       y: g.y,
       z,
@@ -162,7 +180,52 @@ function discharge(s: Ship, side: Side, g: Gun, sol: Solution, rng: Rng): Shot[]
       vz: -Math.cos(brg) * Math.cos(elev) * v,
       travelled: 0,
       dead: false,
+      // Set to open just short of the target.
+      burstAt: s.ammo === 'type3' ? Math.max(60, range - TUNING.airburst.short - (g.mount >= 0 ? s.spec.turrets[g.mount].radius + s.spec.turrets[g.mount].barrel : 0)) : undefined,
     });
   }
   return shots;
+}
+
+/** The smaller mounts fight for themselves: each trains on the nearest enemy it can reach and fires when loaded. */
+export function serveSecondary(s: Ship, foes: Ship[], clear: (at: { x: number; z: number }) => boolean, dt: number, rng: Rng, onFire: (shots: Shot[], brg: number) => void) {
+  const a = AMMO.he;
+  const fwd = forward(s.heading);
+  const stb = starboard(s.heading);
+  s.spec.secondary.forEach((m, i) => {
+    const state = s.secondary[i];
+    state.timer -= dt * (0.3 + 0.7 * (s.crew / s.spec.crew));
+    const x = s.x + fwd.x * m.f + stb.x * m.s;
+    const z = s.z + fwd.z * m.f + stb.z * m.s;
+    let best: { brg: number; range: number; x: number; z: number } | null = null;
+    for (const foe of foes) {
+      const flight = Math.hypot(foe.x - x, foe.z - z) / a.speed;
+      const v = forward(foe.heading);
+      const at = { x: foe.x + v.x * foe.speed * flight, z: foe.z + v.z * foe.speed * flight };
+      const range = Math.hypot(at.x - x, at.z - z);
+      const brg = bearing(at.x - x, at.z - z);
+      if (range > m.range || Math.abs(wrap(brg - s.heading - m.face)) > m.arc) continue;
+      if (!best || range < best.range) best = { brg, range, ...at };
+    }
+    const want = best ? best.brg : s.heading + m.face;
+    const off = wrap(want - state.bearing);
+    state.bearing = wrap(state.bearing + clamp(off, -0.6 * dt, 0.6 * dt));
+    if (!best || state.timer > 0 || Math.abs(off) > 0.04 || !clear(best)) return;
+    state.timer = m.reload * rng.range(0.85, 1.2);
+    const out = forward(state.bearing);
+    const across = starboard(state.bearing);
+    const lay = solveElevation(Math.max(20, best.range), a.aimHeight - m.y, a.speed);
+    const shots = Array.from({ length: m.guns }, (_, k): Shot => {
+      const elev = lay + rng.gauss() * G.sigmaElevation * 1.1;
+      const brg = state.bearing + rng.gauss() * G.sigmaBearing * 1.1;
+      const q = (k - (m.guns - 1) / 2) * 1.3;
+      return {
+        owner: s.id, ammo: 'he', weight: m.shot, shell: true,
+        x: x + out.x * (m.radius + 4) + across.x * q, y: m.y, z: z + out.z * (m.radius + 4) + across.z * q,
+        vx: Math.sin(brg) * Math.cos(elev) * a.speed, vy: Math.sin(elev) * a.speed, vz: -Math.cos(brg) * Math.cos(elev) * a.speed,
+        travelled: 0, dead: false,
+      };
+    });
+    onFire(shots, state.bearing);
+  });
 }

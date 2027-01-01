@@ -1,13 +1,16 @@
 import { TUNING } from './config';
-import { dropMast, strikeShip, type HitResult } from './damage';
-import { orderFire, serveGuns, type Shot } from './gunnery';
+import { friendInTheWay } from './ai';
+import { dropMast, showerShip, strikeShip, type HitResult } from './damage';
+import { orderFire, serveGuns, serveSecondary, type Shot } from './gunnery';
 import { Rng, forward, wrap } from './math';
 import { pressure, sailShip, workShip, type Ship, type Side, type Wind } from './ship';
+import { halfWidth } from './specs';
 
 export type WorldEvent =
-  | { type: 'gun'; ship: Ship; side: Side; x: number; y: number; z: number; bearing: number; gun: number }
-  | { type: 'splash'; x: number; z: number; big: boolean }
-  | { type: 'hit'; ship: Ship; by: number; x: number; y: number; z: number; result: HitResult }
+  | { type: 'gun'; ship: Ship; side: Side; x: number; y: number; z: number; bearing: number; gun: number; weight: number }
+  | { type: 'splash'; x: number; z: number; big: boolean; weight: number }
+  | { type: 'airburst'; x: number; y: number; z: number }
+  | { type: 'hit'; ship: Ship; by: number; weight: number; x: number; y: number; z: number; result: HitResult }
   | { type: 'mast'; ship: Ship; index: number }
   | { type: 'rudder'; ship: Ship }
   | { type: 'wheel'; ship: Ship }
@@ -17,6 +20,15 @@ export type WorldEvent =
   | { type: 'struck'; ship: Ship }
   | { type: 'sinking'; ship: Ship }
   | { type: 'sunk'; ship: Ship };
+
+const mass = (s: Ship) => s.spec.length * s.spec.beam ** 2;
+
+/** Run down by something far heavier, a hull is stove in and fills. */
+function ram(s: Ship, closing: number, odds: number) {
+  const hurt = (closing * 0.006 * Math.min(8, odds)) / s.spec.toughness;
+  if (hurt > 0.1) s.leak += Math.min(s.hull, hurt) * 0.03;
+  s.hull = Math.max(0, s.hull - hurt);
+}
 
 export type Controller = (world: World, ship: Ship, dt: number) => void;
 
@@ -75,9 +87,8 @@ export class World {
       if (ship.status === 'sunk') continue;
       if (ship.status === 'fighting') this.controllers.get(ship.id)?.(this, ship, dt);
       sailShip(ship, this.wind, dt);
-      const before = ship.fire;
       workShip(ship, dt);
-      if (before < 1 && ship.fire >= 1 && ship.status !== 'sinking') this.blowUp(ship);
+      if (ship.fire >= 1 && !ship.blownUp && ship.status !== 'sinking') this.blowUp(ship);
       if (ship.status === 'fighting') this.fight(ship, dt);
       this.checkFate(ship, dt);
     }
@@ -93,7 +104,12 @@ export class World {
     serveGuns(ship, dt, this.rng, (shots, gun, side, bearing) => {
       this.shots.push(...shots);
       const { x, y, z } = shots[0];
-      this.events.push({ type: 'gun', ship, side, x, y, z, bearing, gun: ship.guns[side].indexOf(gun) });
+      this.events.push({ type: 'gun', ship, side, x, y, z, bearing, gun: ship.guns[side].indexOf(gun), weight: gun.shot });
+    });
+    if (!ship.secondary.length) return;
+    serveSecondary(ship, this.enemiesOf(ship), (at) => !friendInTheWay(this, ship, at), dt, this.rng, (shots, bearing) => {
+      this.shots.push(...shots);
+      for (const { x, y, z, weight } of shots) this.events.push({ type: 'gun', ship, side: 1, x, y, z, bearing, gun: -1, weight });
     });
   }
 
@@ -133,6 +149,17 @@ export class World {
       shot.y += shot.vy * dt;
       shot.z += shot.vz * dt;
       shot.travelled += Math.hypot(shot.vx, shot.vz) * dt;
+      if (shot.burstAt && shot.travelled >= shot.burstAt) {
+        shot.dead = true;
+        this.events.push({ type: 'airburst', x: shot.x, y: Math.max(20, shot.y), z: shot.z });
+        for (const ship of this.ships) {
+          if (ship.id === shot.owner || ship.status === 'sunk') continue;
+          const cool = ship.fire < 0.25;
+          showerShip(ship, shot.x, shot.z, this.rng);
+          if (cool && ship.fire >= 0.25) this.events.push({ type: 'ablaze', ship });
+        }
+        continue;
+      }
       for (const ship of this.ships) {
         if (ship.id === shot.owner || ship.status === 'sunk') continue;
         const cool = ship.fire < 0.25;
@@ -140,7 +167,7 @@ export class World {
         if (!result) continue;
         if (cool && ship.fire >= 0.25) this.events.push({ type: 'ablaze', ship });
         if (result.wheelLost) this.events.push({ type: 'wheel', ship });
-        this.events.push({ type: 'hit', ship, by: shot.owner, x: shot.x, y: shot.y, z: shot.z, result });
+        this.events.push({ type: 'hit', ship, by: shot.owner, weight: shot.weight, x: shot.x, y: shot.y, z: shot.z, result });
         if (result.mastLost !== null) this.events.push({ type: 'mast', ship, index: result.mastLost });
         if (result.rudderLost) this.events.push({ type: 'rudder', ship });
         if (result.stops) {
@@ -150,7 +177,7 @@ export class World {
       }
       if (!shot.dead && shot.y <= 0) {
         shot.dead = true;
-        this.events.push({ type: 'splash', x: shot.x, z: shot.z, big: shot.ammo !== 'grape' });
+        this.events.push({ type: 'splash', x: shot.x, z: shot.z, big: shot.ammo !== 'grape', weight: shot.weight });
       }
     }
     this.shots = this.shots.filter((s) => !s.dead);
@@ -167,12 +194,15 @@ export class World {
         let worst = { depth: 0, nx: 0, nz: 0, fa: 0, fb: 0 };
         const fa = forward(a.heading);
         const fb = forward(b.heading);
-        for (let p = -3; p <= 3; p++)
-          for (let q = -3; q <= 3; q++) {
-            const oa = (p / 3) * (a.spec.length / 2 - 3);
-            const ob = (q / 3) * (b.spec.length / 2 - 3);
-            const ra = a.spec.beam * (Math.abs(p) === 3 ? 0.3 : 0.5);
-            const rb = b.spec.beam * (Math.abs(q) === 3 ? 0.3 : 0.5);
+        // Long thin hulls need more circles.
+        const na = Math.max(3, Math.round(a.spec.length / a.spec.beam / 1.2));
+        const nb = Math.max(3, Math.round(b.spec.length / b.spec.beam / 1.2));
+        for (let p = -na; p <= na; p++)
+          for (let q = -nb; q <= nb; q++) {
+            const oa = (p / na) * (a.spec.length / 2 - 3);
+            const ob = (q / nb) * (b.spec.length / 2 - 3);
+            const ra = Math.abs(p) === na ? a.spec.beam * 0.3 : Math.max(a.spec.beam * 0.2, halfWidth(a.spec, oa));
+            const rb = Math.abs(q) === nb ? b.spec.beam * 0.3 : Math.max(b.spec.beam * 0.2, halfWidth(b.spec, ob));
             const dx = b.x + fb.x * ob - a.x - fa.x * oa;
             const dz = b.z + fb.z * ob - a.z - fa.z * oa;
             const d = Math.hypot(dx, dz) || 0.01;
@@ -181,21 +211,25 @@ export class World {
           }
         if (worst.depth <= 0) continue;
         const { depth, nx, nz } = worst;
-        a.x -= (nx * depth) / 2;
-        a.z -= (nz * depth) / 2;
-        b.x += (nx * depth) / 2;
-        b.z += (nz * depth) / 2;
+        // The heavier ship gives way less.
+        const [ma, mb] = [mass(a), mass(b)];
+        const ka = mb / (ma + mb);
+        const kb = 1 - ka;
+        a.x -= nx * depth * ka;
+        a.z -= nz * depth * ka;
+        b.x += nx * depth * kb;
+        b.z += nz * depth * kb;
         const closing = (fa.x * a.speed - fb.x * b.speed) * nx + (fa.z * a.speed - fb.z * b.speed) * nz;
         if (closing <= 0) continue;
         // Each ship loses the part of her way that was carrying her into the other.
-        a.speed -= closing * 0.5 * (fa.x * nx + fa.z * nz);
-        b.speed += closing * 0.5 * (fb.x * nx + fb.z * nz);
+        a.speed -= closing * ka * (fa.x * nx + fa.z * nz);
+        b.speed += closing * kb * (fb.x * nx + fb.z * nz);
         // And is levered round by the blow.
-        a.yawRate += ((fa.x * nz - fa.z * nx) * -worst.fa * closing * 0.5) / (a.spec.length * 8);
-        b.yawRate += ((fb.x * nz - fb.z * nx) * worst.fb * closing * 0.5) / (b.spec.length * 8);
+        a.yawRate += ((fa.x * nz - fa.z * nx) * -worst.fa * closing * ka) / (a.spec.length * 8);
+        b.yawRate += ((fb.x * nz - fb.z * nx) * worst.fb * closing * kb) / (b.spec.length * 8);
         if (closing > 1.5) {
-          a.hull = Math.max(0, a.hull - (closing * 0.006) / a.spec.toughness);
-          b.hull = Math.max(0, b.hull - (closing * 0.006) / b.spec.toughness);
+          ram(a, closing, mb / ma);
+          ram(b, closing, ma / mb);
           this.events.push({ type: 'collide', a, b, x: a.x + fa.x * worst.fa, z: a.z + fa.z * worst.fa, force: closing });
         }
       }

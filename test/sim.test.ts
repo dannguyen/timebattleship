@@ -349,6 +349,50 @@ describe('the fleet', () => {
     expect(batter(42)).toBeLessThan(0.12);
     expect(batter(136)).toBeGreaterThan(0.8);
   });
+  const shell = (ammo: 'he' | 'ap', x: number, y = 4) =>
+    ({ owner: 9, ammo, weight: 2998, shell: true, x, y, z: 0, vx: 260, vy: 0, vz: 0, travelled: 500, dead: false });
+  it('destroys a three-decker with one high explosive shell, while armour-piercing goes clean through', () => {
+    const [blown, holed] = (['he', 'ap'] as const).map((ammo) => {
+      const s = make('threedecker', 0);
+      const hit = strikeShip(s, shell(ammo, -6), 1 / 60, new Rng(3))!;
+      return { s, hit };
+    });
+    expect(blown.hit.exploded).toBe(true);
+    expect(blown.s.fire).toBe(1);
+    expect(holed.hit.stops).toBe(false);
+    expect(holed.s.fire).toBe(0);
+    expect(holed.s.hull).toBeGreaterThan(0.7);
+  });
+  it('needs armour-piercing to hurt another battleship, and ignores wooden ones', () => {
+    const [he, ap] = (['he', 'ap'] as const).map((ammo) => {
+      const s = make('yamato', 0);
+      for (let i = 0; i < 5; i++) expect(strikeShip(s, shell(ammo, -17), 1 / 60, new Rng(i))?.kind).toBe('armour');
+      return 1 - s.hull;
+    });
+    expect(ap).toBeGreaterThan(0.3);
+    expect(he).toBeLessThan(ap / 5);
+    const s = make('yamato', 0);
+    for (let i = 0; i < 500; i++) strikeShip(s, { ...shell('he', -17), ammo: 'round', weight: 42, shell: false, vx: 130 }, 1 / 60, new Rng(i));
+    expect(s.hull).toBeGreaterThan(0.99);
+  });
+  it('keeps turrets from swinging through the upperworks', () => {
+    const s = make('yamato', 0);
+    const settle = (deg: number) => {
+      s.cmd.aim = { x: Math.sin(deg * DEG) * 900, z: -Math.cos(deg * DEG) * 900 };
+      let closest = Math.PI;
+      for (let i = 0; i < 60 * 40; i++) {
+        workShip(s, 1 / 60);
+        closest = Math.min(closest, Math.abs(wrap(s.turrets[0] - Math.PI)));
+      }
+      return closest;
+    };
+    settle(135);
+    expect(settle(-135)).toBeGreaterThan(34 * DEG);
+    expect(solve(s, -1, s.cmd.aim, 'he', 0).bears).toBe(true);
+    settle(0);
+    expect(solve(s, 1, s.cmd.aim, 'he', 0).bears).toBe(true);
+    expect(solve(s, 1, s.cmd.aim, 'he', 2).bears).toBe(false);
+  });
   it('lets shot at deck height on a wooden ship pass over a monitor', () => {
     const s = make('monitor', 0);
     const over = { owner: 9, ammo: 'round' as const, weight: 42, shell: false, x: 1, y: 2.5, z: 10, vx: 130, vy: 0, vz: 0, travelled: 60, dead: false };

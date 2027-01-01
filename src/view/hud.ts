@@ -22,7 +22,7 @@ class DeckPlan {
   private water: SVGElement;
   private rudder: SVGElement;
   private wheels: [Side, SVGElement][] = [];
-  private turret: SVGElement | null = null;
+  private turrets: SVGElement[] = [];
 
   constructor(
     host: Element,
@@ -32,7 +32,7 @@ class DeckPlan {
     const s = ship.spec;
     const L = s.length;
     // Gun decks are drawn as rows, the lowest outermost.
-    const rows = s.decks.length;
+    const rows = s.turrets.length ? 1 : s.decks.length;
     const tall = rows > 1 ? 2.3 : 3.2;
     const pad = 2.3 + tall * rows * 0.9;
     const root = svg('svg', { viewBox: `${-L / 2 - 4} ${-s.beam / 2 - pad} ${L + 8} ${s.beam + pad * 2}`, class: 'plan' }, host);
@@ -48,17 +48,27 @@ class DeckPlan {
       const out = halfWidth(s, f) - 0.9 + (rows - 1 - deck) * (tall + 0.35);
       return side > 0 ? out : -out - tall;
     };
-    if (s.turret) {
-      // One pair of guns, whichever side they serve, turning with the gunhouse.
-      const t = s.turret;
+    if (s.form === 'raft') {
+      const t = s.turrets[0];
       const reach = L / 2 + t.f;
       const half = Math.min(s.beam / 2 - 0.6, Math.tan(t.blind) * reach);
       svg('path', { d: `M${-t.f} 0L${-t.f - half / Math.tan(t.blind)} ${-half}L${-L / 2 + 5} ${-half * 0.7}V${half * 0.7}L${-t.f - half / Math.tan(t.blind)} ${half}Z`, class: 'blind' }, root);
-      this.turret = svg('g', {}, root);
-      svg('circle', { r: t.radius, class: 'turret' }, this.turret);
-      this.guns[1] = [-1.2, 1.2].map((y) => svg('rect', { x: 0.5, y: y - 0.55, width: t.radius + 1.4, height: 1.1, class: 'gun' }, this.turret!));
-      svg('rect', { x: -t.pilotF - 1.7, y: -1.4, width: 3.4, height: 2.8, class: 'turret' }, root);
-    } else for (const side of [-1, 1] as const)
+      svg('rect', { x: -s.pilotF - 1.7, y: -1.4, width: 3.4, height: 2.8, class: 'turret' }, root);
+    }
+    for (const m of s.secondary) svg('circle', { cx: -m.f, cy: m.s, r: m.radius * 0.8, class: 'turret' }, root);
+    // One set of guns, whichever side they serve, turning with the gunhouse.
+    s.turrets.forEach((t, k) => {
+      const house = svg('g', {}, root);
+      svg('circle', { r: t.radius, class: 'turret' }, house);
+      const mine = ship.guns[1].filter((g) => g.mount === k);
+      const thick = s.form === 'raft' ? 1.1 : 2;
+      mine.forEach((_, i) => {
+        const y = (i - (mine.length - 1) / 2) * t.gap * 1.2;
+        this.guns[1].push(svg('rect', { x: 0.5, y: y - thick / 2, width: t.radius + t.barrel + 0.8, height: thick, class: 'gun' }, house));
+      });
+      this.turrets.push(house);
+    });
+    if (!s.turrets.length) for (const side of [-1, 1] as const)
       for (const g of ship.guns[side])
         this.guns[side].push(
           svg('rect', { x: -g.f - 0.55, y: gunY(side, g.f, g.deck), width: 1.1, height: tall, class: 'gun' }, root),
@@ -69,7 +79,7 @@ class DeckPlan {
         const y = halfWidth(s, wheelF) * side;
         this.wheels.push([side, svg('rect', { x: -wheelF - wheelR, width: wheelR * 2, y: side > 0 ? y - 0.4 : y - 2.4, height: 2.8, rx: 0.6, class: 'wheel' }, root)]);
       }
-      svg('circle', { cx: -funnelF, cy: 0, r: 1.5, class: 'funnel' }, root);
+      svg('circle', { cx: -funnelF, cy: 0, r: s.form === 'steel' ? 4 : 1.5, class: 'funnel' }, root);
     }
     for (const m of s.masts) this.masts.push(svg('circle', { cx: -m.f, cy: 0, r: 1.7, class: 'mast' }, root));
     this.rudder = svg('rect', { x: L / 2, y: -0.45, width: 3, height: 0.9, class: 'rudder' }, root);
@@ -86,7 +96,7 @@ class DeckPlan {
         e.style.opacity = state === 'loading' ? String(0.25 + 0.5 * clamp(1 - g.timer / s.spec.reload, 0, 1)) : '1';
       });
     // The plan has the bow to the left, so a relative bearing of zero points there.
-    this.turret?.setAttribute('transform', `translate(${-s.spec.turret!.f} 0) rotate(${180 - deg(wrap(s.turret - s.heading))}) scale(1 -1)`);
+    this.turrets.forEach((e, k) => e.setAttribute('transform', `translate(${-s.spec.turrets[k].f} 0) rotate(${180 - deg(wrap(s.turrets[k] - s.heading))}) scale(1 -1)`));
     s.masts.forEach((m, i) => (this.masts[i].dataset.s = !m.standing ? 'lost' : m.hp < 0.45 || m.sail < 0.5 ? 'hurt' : 'ok'));
     for (const [side, e] of this.wheels) e.dataset.s = s.wheels[side] <= 0 ? 'lost' : s.wheels[side] < 0.6 ? 'hurt' : 'ok';
     this.hull.style.fill = `color-mix(in oklab, var(--wound) ${Math.round((1 - s.hull) * 100)}%, ${s.spec.armour ? '#66727a' : 'var(--timber)'})`;
@@ -106,7 +116,7 @@ export class Hud {
   private rose: { ship: Element; wedge: Element; wind: Element };
   private lines: { el: HTMLElement; until: number }[] = [];
 
-  constructor(pickAmmo: (a: AmmoId) => void) {
+  constructor(private pickAmmo: (a: AmmoId) => void) {
     const r = $('#rose');
     svg('circle', { r: 46, class: 'rose-ring' }, r);
     for (let i = 0; i < 16; i++) svg('line', { y1: -46, y2: i % 4 ? -42 : -38, transform: `rotate(${i * 22.5})`, class: 'rose-tick' }, r);
@@ -114,25 +124,27 @@ export class Hud {
     const wind = svg('path', { d: 'M0 -26L-7 -44L0 -40L7 -44Z', class: 'rose-wind' }, r);
     const ship = svg('path', { d: 'M0 -24C7 -12 7 8 4.5 20L-4.5 20C-7 8 -7 -12 0 -24Z', class: 'rose-ship' }, r);
     this.rose = { ship, wedge, wind };
-    for (const id of Object.keys(AMMO) as AmmoId[]) {
-      const b = document.createElement('button');
-      b.dataset.ammo = id;
-      b.innerHTML = `<kbd>${Object.keys(AMMO).indexOf(id) + 1}</kbd><b>${AMMO[id].name.replace(/ ?shot/, '<small>$&</small>')}</b><span>${AMMO[id].use}</span>`;
-      b.onclick = () => pickAmmo(id);
-      // iOS sends no click for a second finger, so react to the touch itself.
-      b.onpointerdown = () => pickAmmo(id);
-      $('#ammo').append(b);
-    }
   }
 
   load(player: Ship, enemies: Ship[]) {
     this.mine = new DeckPlan($('#my-plan'), player);
     const a = noGo(player.spec);
     this.rose.wedge.setAttribute('d', `M0 0L${-Math.sin(a) * 45} ${-Math.cos(a) * 45}A45 45 0 0 1 ${Math.sin(a) * 45} ${-Math.cos(a) * 45}Z`);
-    const shell = firesShell(player.spec);
     const all = player.spec.decks.every((d) => d.shell);
-    $('#ammo button[data-ammo=round] b').innerHTML = shell ? (all ? 'Shell' : 'Shell<small> and shot</small>') : 'Round<small> shot</small>';
-    $('#ammo button[data-ammo=round] span').textContent = shell ? 'Bursts inside, starts fires' : AMMO.round.use;
+    $('#ammo').replaceChildren(
+      ...player.spec.ammo.map((id, i) => {
+        // Shell guns fire shell in place of round shot.
+        const shell = id === 'round' && firesShell(player.spec);
+        const name = shell ? (all ? 'Shell' : 'Shell<small> and shot</small>') : AMMO[id].name.replace(/ ?(shot|shell|incendiary)$/, '<small>$&</small>');
+        const b = document.createElement('button');
+        b.dataset.ammo = id;
+        b.innerHTML = `<kbd>${i + 1}</kbd><b>${name}</b><span>${shell ? 'Bursts inside, starts fires' : AMMO[id].use}</span>`;
+        b.onclick = () => this.pickAmmo(id);
+        // iOS sends no click for a second finger, so react to the touch itself.
+        b.onpointerdown = () => this.pickAmmo(id);
+        return b;
+      }),
+    );
     $('#my-name').textContent = player.name;
     this.enemies = enemies;
     this.shown = null;

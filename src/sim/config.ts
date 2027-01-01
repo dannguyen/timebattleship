@@ -109,11 +109,15 @@ export const TUNING = {
     casualties: 0.9,
   },
 
-  /** Ships further apart than this lose contact and the action ends. */
+  /** A Type 3 shell opening over a ship: harm directly underneath, falling to nothing at the radius. */
+  airburst: { radius: 75, short: 15, sail: 0.3, fire: 0.1, casualties: 7 },
+
+  /** Ships further apart than this lose contact and the action ends. Modern guns see and shoot further. */
   contactRange: 1100,
+  modernContactRange: 2600,
 };
 
-export type AmmoId = 'round' | 'chain' | 'grape';
+export type AmmoId = 'round' | 'chain' | 'grape' | 'he' | 'ap' | 'type3';
 
 export interface AmmoSpec {
   id: AmmoId;
@@ -124,10 +128,23 @@ export interface AmmoSpec {
   spread: number;
   /** Height above the water that gunners lay for. */
   aimHeight: number;
+  /** Harm to timber, and to iron plate, against a solid ball of the same weight. */
+  punch: number;
+  pierce: number;
+  /** Size of the bursting charge, for guns that fire shell. */
+  charge: number;
+  /** Distance over which the blow fades. */
+  carry: number;
 }
 
+const old = { charge: 1, carry: 620 };
+const modern = { pellets: 1, spread: 1, aimHeight: 3, carry: 6000 };
+
 export const AMMO: Record<AmmoId, AmmoSpec> = {
-  round: { id: 'round', name: 'Round shot', use: 'Hull, guns, waterline', speed: 130, pellets: 1, spread: 1, aimHeight: 2.6 },
-  chain: { id: 'chain', name: 'Chain shot', use: 'Masts and sails', speed: 102, pellets: 1, spread: 1.5, aimHeight: 15 },
-  grape: { id: 'grape', name: 'Grapeshot', use: 'Crew, at close range', speed: 88, pellets: 5, spread: 2.6, aimHeight: 5 },
+  round: { ...old, id: 'round', name: 'Round shot', use: 'Hull, guns, waterline', speed: 130, pellets: 1, spread: 1, aimHeight: 2.6, punch: 1, pierce: 1 },
+  chain: { ...old, id: 'chain', name: 'Chain shot', use: 'Masts and sails', speed: 102, pellets: 1, spread: 1.5, aimHeight: 15, punch: 0.5, pierce: 0.4 },
+  grape: { ...old, id: 'grape', name: 'Grapeshot', use: 'Crew, at close range', speed: 88, pellets: 5, spread: 2.6, aimHeight: 5, punch: 0.12, pierce: 0.05 },
+  he: { ...modern, id: 'he', name: 'HE shell', use: 'Blows wooden ships apart', speed: 260, punch: 1, pierce: 0.5, charge: 1 },
+  ap: { ...modern, id: 'ap', name: 'AP shell', use: 'For armour. Goes straight through wood', speed: 260, punch: 1, pierce: 1, charge: 0.39 },
+  type3: { ...modern, id: 'type3', name: 'Type 3 incendiary', use: 'Bursts in the air, burns sails', speed: 260, punch: 0.5, pierce: 0.05, charge: 0.3 },
 };

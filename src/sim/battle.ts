@@ -1,13 +1,13 @@
 import { createCaptain, type AiOptions } from './ai';
 import { TUNING } from './config';
 import { bearing, forward, starboard, wrap } from './math';
-import { createShip, type Ship } from './ship';
+import { createShip, longArm, type Ship } from './ship';
 import { SPECS, type SpecId } from './specs';
 import { World, type Controller } from './world';
 
 export interface Entry {
   id: SpecId;
-  /** Her name under your colours, and under the enemy's. Invented, except for Nelson's ships, Perry's squadron and the monitors. */
+  /** Her name under your colours, and under the enemy's. Invented, except for Nelson's ships, Perry's squadron, the monitors and the battleships. */
   names: [string, string];
   blurb: string;
   /** How much an enemy crew will take before striking. */
@@ -115,6 +115,13 @@ export const FLEET: Entry[] = [
     stubbornness: 1.3,
     ai: { aimError: 0.045, reaction: 0.5, preferRange: 130 },
   },
+  {
+    id: 'yamato',
+    names: ['Yamato', 'Musashi'],
+    blurb: 'The heaviest battleship ever built. Nine 18-inch guns, each shell a ton and a third, and ten smaller mounts that pick their own targets. Nothing under sail can hurt her, or outrun her, or survive being run down by her.',
+    stubbornness: 1.3,
+    ai: { aimError: 0.02, reaction: 0.5, preferRange: 750 },
+  },
 ];
 
 export const entry = (id: SpecId) => FLEET.find((e) => e.id === id)!;
@@ -142,7 +149,10 @@ export function createBattle(ownId: SpecId, foes: SpecId | SpecId[], seed: numbe
   const across = wrap(world.wind.from + (rng.chance(0.5) ? 1 : -1) * 1.7);
   const player = createShip(1, 0, own.names[0], SPECS[own.id], { x: 0, z: 0, heading: across }, rng);
   const where = wrap(world.wind.from + rng.range(-1, 1) + (rng.chance(0.5) ? Math.PI : 0));
-  const dist = rng.range(380, 430);
+  const ids = (Array.isArray(foes) ? foes : [foes]).slice(0, MAX_ENEMIES);
+  // Battleships open fire at a distance where the others are specks.
+  const dist = rng.range(380, 430) * (isModern([ownId, ...ids]) ? 2.6 : 1);
+  const longest = Math.max(...ids.map((id) => SPECS[id].length));
   const ex = Math.sin(where) * dist;
   const ez = -Math.cos(where) * dist;
   const toPlayer = bearing(-ex, -ez);
@@ -158,12 +168,12 @@ export function createBattle(ownId: SpecId, foes: SpecId | SpecId[], seed: numbe
   const away = abeam.x * ex + abeam.z * ez > 0 ? 1 : -1;
   const used = new Set<string>();
   const spare = [...MORE_NAMES];
-  const enemies = (Array.isArray(foes) ? foes : [foes]).slice(0, MAX_ENEMIES).map((id, i) => {
+  const enemies = ids.map((id, i) => {
     const e = entry(id);
     const name = used.has(e.names[1]) ? spare.shift()! : e.names[1];
     used.add(name);
-    const astern = (i % 4) * 105;
-    const out = Math.floor(i / 4) * 110 * away;
+    const astern = (i % 4) * Math.max(105, longest * 1.3);
+    const out = Math.floor(i / 4) * Math.max(110, longest) * away;
     const at = { x: ex - ahead.x * astern + abeam.x * out, z: ez - ahead.z * astern + abeam.z * out, heading };
     const ship = createShip(2 + i, 1, name, SPECS[id], at, rng);
     ship.stubbornness = e.stubbornness;
@@ -173,10 +183,13 @@ export function createBattle(ownId: SpecId, foes: SpecId | SpecId[], seed: numbe
   return { world, player, enemies };
 }
 
+const isModern = (ids: SpecId[]) => ids.some((id) => longArm(SPECS[id]));
+
 /** Won once every enemy is beaten; parted if those still fighting have all got clear. */
 export function outcome({ player, enemies }: Battle): Outcome | null {
   if (player.status !== 'fighting') return 'lost';
   const left = enemies.filter((e) => e.status === 'fighting');
   if (!left.length) return 'won';
-  return left.every((e) => Math.hypot(player.x - e.x, player.z - e.z) > TUNING.contactRange) ? 'parted' : null;
+  const sight = [player, ...enemies].some((s) => longArm(s.spec)) ? TUNING.modernContactRange : TUNING.contactRange;
+  return left.every((e) => Math.hypot(player.x - e.x, player.z - e.z) > sight) ? 'parted' : null;
 }

@@ -5,6 +5,8 @@ import { SIDES, type Gun, type Ship, type Side } from './ship';
 import { halfWidth, tierCount } from './specs';
 
 const D = TUNING.damage;
+/** Pounds. Shells past this are a battleship's, and shrug off a mast. */
+const HEAVY = 500;
 
 export type HitKind = 'hull' | 'rake' | 'rig' | 'deck' | 'glance' | 'armour';
 
@@ -36,6 +38,7 @@ export function toLocal(ship: Ship, x: number, y: number, z: number): Local {
 /** Walks one tick of a shot's path through a ship and applies whatever it strikes first. */
 export function strikeShip(ship: Ship, shot: Shot, dt: number, rng: Rng): HitResult | null {
   const spec = ship.spec;
+  if (shot.through === ship.id) return null;
   const reach = spec.length / 2 + 4;
   const dx = shot.x - ship.x;
   const dz = shot.z - ship.z;
@@ -94,23 +97,27 @@ function destroyGun(ship: Ship, side: Side, g: Gun) {
 
 /** Is there iron here? A monitor is a raft with almost nothing above it, so most shot passes over. */
 function hitsPlate(ship: Ship, p: Local, hw: number): boolean {
-  const { deckHeight: d, turret } = ship.spec;
+  const { deckHeight: d, turrets, house, pilotF } = ship.spec;
   if (p.y > -0.5 && p.y < d && hw > 0 && Math.abs(p.s) < hw) return true;
-  if (!turret || p.y < d) return false;
-  if (p.y < d + turret.height && Math.hypot(p.s, p.f - turret.f) < turret.radius) return true;
-  return p.y < d + 1.2 && Math.abs(p.s) < 1.4 && Math.abs(p.f - turret.pilotF) < 1.7;
+  if (p.y < d) return false;
+  if (turrets.some((t) => p.y < d + t.base + t.height && Math.hypot(p.s, p.f - t.f) < t.radius)) return true;
+  if (house && p.y < house.top && Math.abs(p.s) < house.half && p.f > house.from && p.f < house.to) return true;
+  return !!pilotF && p.y < d + 1.2 && Math.abs(p.s) < 1.4 && Math.abs(p.f - pilotF) < 1.7;
 }
 
 /** Nothing of the age goes through, but heavy shot close in starts plates and stuns the men behind them. */
 function hitArmour(ship: Ship, shot: Shot, p: Local, rng: Rng): HitResult {
   const A = TUNING.armour;
   const res = result('armour');
-  const kind = shot.ammo === 'round' ? 1 : shot.ammo === 'chain' ? 0.4 : 0.05;
-  const blow = (kind * Math.pow(shot.weight / 18, 0.7) * clamp(1.1 - shot.travelled / 620, 0.2, 1)) / ship.spec.armour;
-  const harm = Math.pow(blow, 4);
+  const a = AMMO[shot.ammo];
+  const blow = (a.pierce * Math.pow(shot.weight / 18, 0.7) * clamp(1.1 - shot.travelled / a.carry, 0.2, 1)) / ship.spec.armour;
+  const harm = Math.min(20, Math.pow(blow, 4));
+  res.exploded = shot.shell && shot.weight > HEAVY;
   ship.hull = Math.max(0, ship.hull - A.crack * harm);
   if (p.y < ship.spec.deckHeight) ship.leak += A.leak * harm;
   if (p.y > ship.spec.deckHeight && rng.chance(A.concussion * blow * blow)) res.casualties = kill(ship, 1);
+  // A great shell that gets in bursts among the men behind the plate.
+  if (shot.weight > HEAVY) res.casualties += kill(ship, Math.round(60 * harm * rng.range(0.3, 1.5)));
   return res;
 }
 
@@ -130,17 +137,19 @@ function hitWheel(ship: Ship, shot: Shot, p: Local, hw: number, rng: Rng): HitRe
 }
 
 /** A shell bursts inside: splinters in every direction, and fire. */
-function burst(ship: Ship, heft: number, density: number, at: { s: number; f: number }, y: number, res: HitResult, rng: Rng): number {
+function burst(ship: Ship, heft: number, charge: number, density: number, at: { s: number; f: number }, y: number, res: HitResult, rng: Rng): number {
   const S = TUNING.shell;
-  const power = Math.pow(heft, S.heft);
+  const power = Math.pow(heft, S.heft) * charge;
+  // Anything bigger than a shell gun's wrecks a wider stretch of deck.
+  const radius = S.blastRadius * Math.max(1, Math.cbrt((heft * charge) / 7.5));
   res.exploded = true;
   ship.hull = Math.max(0, ship.hull - (D.hullPerHit * S.hull * power) / ship.spec.toughness);
   ship.fire = Math.min(1, ship.fire + (S.fire * power * rng.range(0.3, 1.5)) / ship.spec.toughness);
-  let men = Math.round(S.casualties * (density / D.casualtiesPerMetre) * Math.pow(heft, 0.4) * rng.range(0.4, 1.6));
+  let men = Math.round(S.casualties * (density / D.casualtiesPerMetre) * Math.pow(heft * charge, 0.4) * rng.range(0.4, 1.6));
   for (const side of SIDES)
     for (const g of ship.guns[side]) {
       if (!g.alive || g.pivot || Math.abs(g.y - y) > 2.5) continue;
-      if (Math.hypot(g.f - at.f, side * (ship.spec.beam / 2 - 1.6) - at.s) > S.blastRadius) continue;
+      if (Math.hypot(g.f - at.f, side * (ship.spec.beam / 2 - 1.6) - at.s) > radius) continue;
       if (!rng.chance(S.gunKill / ship.spec.toughness)) continue;
       destroyGun(ship, side, g);
       res.gunsLost++;
@@ -160,9 +169,10 @@ function hitHull(ship: Ship, shot: Shot, entry: Local, dir: Local, rng: Rng): Hi
   // Everything is scaled against an 18-pounder.
   const heft = shot.weight / 18;
   const wall = (1 / Math.pow(heft, 0.4)) * (stern ? 0.1 : bow ? 0.34 : 0.4) * (stern ? 1 : spec.toughness);
-  const kind = shot.ammo === 'round' ? 1 : shot.ammo === 'chain' ? 0.5 : 0.12;
+  const ammo = AMMO[shot.ammo];
+  const kind = ammo.punch;
   const punch = kind * Math.pow(heft, 0.7);
-  let energy = kind * clamp(1.1 - shot.travelled / 620, 0.2, 1);
+  let energy = kind * clamp(1.1 - shot.travelled / ammo.carry, 0.2, 1);
 
   // Side planking turns shot that arrives at a fine angle.
   const square = stern || bow ? 1 : Math.abs(dir.s);
@@ -173,7 +183,7 @@ function hitHull(ship: Ship, shot: Shot, entry: Local, dir: Local, rng: Rng): Hi
 
   const res = result(stern || bow ? 'rake' : 'hull');
   ship.hull = Math.max(0, ship.hull - (D.hullPerHit * (0.4 + 0.6 * energy) * punch) / spec.toughness);
-  if (entry.y < 1.7 && shot.ammo === 'round') ship.leak += (D.leakPerHit * heft * rng.range(0.5, 1.5)) / spec.toughness;
+  if (entry.y < 1.7 && kind >= 1) ship.leak += (D.leakPerHit * Math.min(heft, 12) * rng.range(0.5, 1.5)) / spec.toughness;
   if (entry.f < -spec.length * 0.44 && entry.y < 3.2 && shot.ammo !== 'grape' && rng.chance(0.4)) {
     const before = ship.rudderHp;
     ship.rudderHp = Math.max(0, ship.rudderHp - 0.3);
@@ -187,15 +197,23 @@ function hitHull(ship: Ship, shot: Shot, entry: Local, dir: Local, rng: Rng): Hi
   let men = 0;
   const p = { s: entry.s, f: entry.f };
   // A shell goes off a few metres in, if it gets through the side at all.
-  let fuse = shot.shell ? rng.range(2, stern || bow ? 18 : 9) : Infinity;
+  // Armour-piercing is set to wait until it is deep inside, which in a wooden ship is out the far side.
+  const delay = shot.ammo === 'ap' ? [22, 45] : [2, stern || bow ? 18 : 9];
+  let fuse = shot.shell ? rng.range(delay[0], delay[1]) : Infinity;
   while (energy > 0) {
     p.s += dir.s;
     p.f += dir.f;
     if (--fuse <= 0) {
-      men += burst(ship, heft, density, p, entry.y, res, rng);
+      men += burst(ship, heft, ammo.charge, density, p, entry.y, res, rng);
       break;
     }
-    if (Math.abs(p.s) > halfWidth(spec, p.f) || halfWidth(spec, p.f) === 0) break;
+    if (Math.abs(p.s) > halfWidth(spec, p.f) || halfWidth(spec, p.f) === 0) {
+      if (shot.ammo === 'ap') {
+        res.stops = false;
+        shot.through = ship.id;
+      }
+      break;
+    }
     if (rng.chance(density * (0.5 + energy))) men += 1 + (rng.chance(0.3) ? 1 : 0);
     for (const side of SIDES) {
       if (Math.abs(p.s - side * (spec.beam / 2 - 1.6)) > 1.4) continue;
@@ -231,7 +249,7 @@ function hitRig(ship: Ship, shot: Shot, p: Local, step: number, rng: Rng): HitRe
     // The spar itself.
     if (near < (chain ? 1.5 : 0.7) && Math.abs(p.s) < (chain ? 1.5 : 0.7)) {
       if (rng.chance(0.55)) {
-        const res = result('rig');
+        const res = result('rig', shot.weight < HEAVY);
         mast.hp -= (shot.ammo === 'grape' ? 0.005 : chain ? 0.26 : 0.2 * Math.pow(shot.weight / 18, 0.5)) / ship.spec.toughness;
         if (mast.hp <= 0) res.mastLost = dropMast(ship, i);
         return res;
@@ -259,4 +277,15 @@ export function dropMast(ship: Ship, i: number): number {
   mast.hp = 0;
   mast.sail = 0;
   return i;
+}
+
+/** A Type 3 shell opens overhead and showers everything below with burning fragments. */
+export function showerShip(ship: Ship, x: number, z: number, rng: Rng) {
+  const A = TUNING.airburst;
+  const k = 1 - Math.hypot(ship.x - x, ship.z - z) / (A.radius + ship.spec.length / 3);
+  if (k <= 0 || ship.spec.armour) return;
+  const t = ship.spec.toughness;
+  for (const m of ship.masts) m.sail = Math.max(0, m.sail - A.sail * k * rng.range(0.5, 1.5));
+  ship.fire = Math.min(1, ship.fire + (A.fire * k * rng.range(0.5, 1.5)) / t);
+  kill(ship, Math.round(A.casualties * k * rng.range(0.3, 1.5) * (ship.crew / 260)));
 }

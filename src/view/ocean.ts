@@ -97,7 +97,8 @@ export class Ocean {
     this.mesh.frustumCulled = false;
   }
 
-  update(dt: number, wind: Wind, focus: THREE.Vector3) {
+  /** `spread` stretches the sheet of water when the camera stands far off. */
+  update(dt: number, wind: Wind, focus: THREE.Vector3, spread = 1) {
     this.time += dt;
     this.uniforms.uTime.value = this.time;
     // The swell keeps the direction it started with; only the chop follows wind shifts.
@@ -109,7 +110,9 @@ export class Ocean {
       const a = this.windAngle! + turn;
       this.uniforms.uWaves.value[i].set(Math.sin(a) * k, -Math.cos(a) * k, amp, Math.sqrt(9.8 * k) * this.time);
     });
-    const cell = SIZE / CELLS;
+    const k = Math.ceil(spread * 4) / 4;
+    this.mesh.scale.set(k, 1, k);
+    const cell = (SIZE / CELLS) * k;
     this.mesh.position.set(Math.round(focus.x / cell) * cell, 0, Math.round(focus.z / cell) * cell);
   }
 

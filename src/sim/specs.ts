@@ -1,4 +1,5 @@
-import { DEG } from './math';
+import type { AmmoId } from './config';
+import { DEG, wrap } from './math';
 
 export interface MastSpec {
   name: string;
@@ -24,6 +25,8 @@ export interface DeckSpec {
   shell?: boolean;
   /** Mounted on the centreline, so the same guns serve whichever side is engaged. */
   pivot?: boolean;
+  /** Which turret these guns are in. */
+  mount?: number;
 }
 
 export interface SteamSpec {
@@ -40,16 +43,38 @@ export interface TurretSpec {
   f: number;
   radius: number;
   height: number;
+  /** Height of its floor above the deck. */
+  base: number;
+  /** How far the muzzles stand out from the wall, and how far apart they are. */
+  barrel: number;
+  gap: number;
   /** Radians per second. */
   turn: number;
-  /** The armoured box the ship is steered from. */
-  pilotF: number;
-  /** Half-angle either side of the bow where the guns would hit, or deafen, the pilot house. */
+  /** Where the ship's own upperworks are in the way: the middle of it, relative to the bow, and the half-angle. */
+  blindAt: number;
   blind: number;
+  /** Cannot swing through the blind arc, so goes the long way round. */
+  stops?: boolean;
+}
+
+/** A smaller mount that picks its own targets. */
+export interface SecondarySpec {
+  f: number;
+  /** Distance to starboard of the centreline. */
+  s: number;
+  y: number;
+  guns: number;
+  shot: number;
+  reload: number;
+  range: number;
+  radius: number;
+  /** Middle of its field of fire, relative to the bow, and the half-angle. */
+  face: number;
+  arc: number;
 }
 
 /** For grouping and paintwork only. A newer ship wins through her guns, shells, aim and engines. */
-export const ERAS = { 1: '18th century', 2: 'Early 19th century', 3: 'Perry’s Black Ships', 4: 'Ironclads' } as const;
+export const ERAS = { 1: '18th century', 2: 'Early 19th century', 3: 'Perry’s Black Ships', 4: 'Ironclads', 5: 'Second World War' } as const;
 export type Era = keyof typeof ERAS;
 
 export interface ShipSpec {
@@ -83,7 +108,18 @@ export interface ShipSpec {
   /** No square sails on the mizzen. */
   barque: boolean;
   steam: SteamSpec | null;
-  turret: TurretSpec | null;
+  /** Timber hull, a monitor's raft, or a steel battleship. */
+  form: 'timber' | 'raft' | 'steel';
+  turrets: TurretSpec[];
+  secondary: SecondarySpec[];
+  /** The armoured box a monitor is steered from. */
+  pilotF: number;
+  /** A battleship's upperworks, as a box. */
+  house: { from: number; to: number; half: number; top: number } | null;
+  /** What she can load, the usual choice first. */
+  ammo: AmmoId[];
+  /** Share of the usual roll she feels. */
+  roll: number;
   /** What a hit must match to crack the plating; an 18-pounder point-blank is about 1. 0 = a wooden ship. */
   armour: number;
   /** Multiplies scatter: below 1 shoots straighter. */
@@ -99,7 +135,15 @@ const masts = (length: number, height: number, main = -0.03, mizzen = -0.32): Ma
 
 const row = (guns: number, y: number, shot: number, from = 0.31, to = -0.42): DeckSpec => ({ guns, y, shot, from, to });
 
-type Draft = Omit<ShipSpec, 'gunHeight' | 'masts' | 'rig' | 'oldRig' | 'weatherly' | 'barque' | 'steam' | 'turret' | 'armour' | 'scatter' | 'era'> & {
+/** Yamato's mounts: 46 cm triples, 15.5 cm triples, 12.7 cm twins. */
+const main = (mount: number, f: number, y: number): DeckSpec => ({ guns: 3, y, shot: 2998, from: f / 263, to: f / 263, shell: true, pivot: true, mount });
+const gunhouse = (f: number, base: number, blindAt: number): TurretSpec => ({
+  f, radius: 7.6, height: 4.2, base, barrel: 14, gap: 3.1, turn: 0.16, blindAt, blind: 35 * DEG, stops: true,
+});
+const triple = (f: number, s: number, y: number, face: number): SecondarySpec => ({ f, s, y, face, guns: 3, shot: 123, reload: 15, range: 620, radius: 4.2, arc: (s ? 75 : 140) * DEG });
+const twin = (f: number, s: number, side: number): SecondarySpec => ({ f, s, y: 14, face: (side * Math.PI) / 2, guns: 2, shot: 51, reload: 9, range: 480, radius: 2.3, arc: 75 * DEG });
+
+type Draft = Omit<ShipSpec, 'gunHeight' | 'masts' | 'rig' | 'oldRig' | 'weatherly' | 'barque' | 'steam' | 'form' | 'turrets' | 'secondary' | 'pilotF' | 'house' | 'ammo' | 'roll' | 'armour' | 'scatter' | 'era'> & {
   /** Leave out for a ship with no masts at all. */
   mastHeight?: number;
   rig?: ShipSpec['rig'];
@@ -108,7 +152,13 @@ type Draft = Omit<ShipSpec, 'gunHeight' | 'masts' | 'rig' | 'oldRig' | 'weatherl
   era?: Era;
   barque?: boolean;
   steam?: SteamSpec;
-  turret?: TurretSpec;
+  form?: ShipSpec['form'];
+  turrets?: TurretSpec[];
+  secondary?: SecondarySpec[];
+  pilotF?: number;
+  house?: ShipSpec['house'];
+  ammo?: AmmoId[];
+  roll?: number;
   armour?: number;
   scatter?: number;
 };
@@ -117,7 +167,8 @@ function ship({ mastHeight, ...d }: Draft): ShipSpec {
   const guns = d.decks.reduce((n, k) => n + k.guns, 0);
   const gunHeight = d.decks.reduce((n, k) => n + k.guns * k.y, 0) / guns;
   return {
-    rig: 'square', oldRig: false, weatherly: 0, barque: false, steam: null, turret: null, armour: 0, scatter: 1,
+    rig: 'square', oldRig: false, weatherly: 0, barque: false, steam: null, armour: 0, scatter: 1,
+    form: 'timber', turrets: [], secondary: [], pilotF: 0, house: null, ammo: ['round', 'chain', 'grape'], roll: 1,
     era: d.year < 1800 ? 1 : 2,
     ...d,
     gunHeight,
@@ -226,10 +277,29 @@ export const SPECS = {
    */
   monitor: ship({
     id: 'monitor', rate: '2-gun ironclad monitor', year: 1862, era: 4, length: 54.6, beam: 12.6, deckHeight: 0.5,
-    decks: [{ ...row(2, 1.7, 136, 0, 0), shell: true, pivot: true }],
+    decks: [{ ...row(2, 1.7, 136, 0, 0), shell: true, pivot: true, mount: 0 }],
     crew: 49, maxSpeed: 7, turnRate: 0.13, reload: 40, ignition: 0.1, toughness: 1.6, scatter: 0.6, armour: 5,
     steam: { speed: 7, wheelF: 0, wheelR: 0, funnelF: -15 },
-    turret: { f: 0, radius: 3.25, height: 2.75, turn: 0.35, pilotF: 17, blind: 30 * DEG },
+    form: 'raft', pilotF: 17,
+    turrets: [{ f: 0, radius: 3.25, height: 2.75, base: 0, barrel: 0.6, gap: 2, turn: 0.35, blindAt: 0, blind: 30 * DEG }],
+  }),
+  /*
+   * Size, guns, shells, crew, speed and armour thickness are the real Yamato's, as
+   * completed in 1941. Her guns outrange everything by miles, so range is squeezed
+   * the most: 42 km becomes 1.8. Loading and training are about four times as fast as
+   * life, as for everyone; the small guns are held to a slower rate than they managed.
+   */
+  yamato: ship({
+    id: 'yamato', rate: '9-gun battleship', year: 1941, era: 5, length: 263, beam: 38.9, deckHeight: 8.6,
+    decks: [main(0, 62, 11.2), main(1, 41, 15), main(2, -66, 11.2)],
+    crew: 2767, maxSpeed: 27, turnRate: 0.085, reload: 9, ignition: 0.12, toughness: 6, scatter: 0.35, armour: 40, roll: 0.15,
+    steam: { speed: 27, wheelF: 0, wheelR: 0, funnelF: -17 },
+    form: 'steel', house: { from: -42, to: 17, half: 8, top: 27 }, ammo: ['he', 'ap', 'type3'],
+    turrets: [gunhouse(62, 0.6, Math.PI), gunhouse(41, 4.4, Math.PI), gunhouse(-66, 0.6, 0)],
+    secondary: [
+      triple(20, 0, 19, 0), triple(-45, 0, 15.5, Math.PI), triple(-13, 14.5, 12, Math.PI / 2), triple(-13, -14.5, 12, -Math.PI / 2),
+      ...[1, -1].flatMap((side) => [3, -3, -26].map((f) => twin(f, side * 11.5, side))),
+    ],
   }),
 } satisfies Record<string, ShipSpec>;
 
@@ -238,6 +308,10 @@ export type SpecId = keyof typeof SPECS;
 /** Guns aboard, counting centreline pivots once. */
 export const gunCount = (s: ShipSpec) => s.decks.reduce((n, d) => n + d.guns * (d.pivot ? 1 : 2), 0);
 export const firesShell = (s: ShipSpec) => s.decks.some((d) => d.shell);
+
+/** Share of a turret ship's guns with a clear field at this angle from the bow. */
+export const clearShare = (s: ShipSpec, rel: number) => s.turrets.filter((t) => !isBlind(t, rel)).length / s.turrets.length;
+export const isBlind = (t: TurretSpec, rel: number) => Math.abs(wrap(rel - t.blindAt)) < t.blind;
 
 /** Weight of metal thrown by one side, in pounds. */
 export const broadsideWeight = (s: ShipSpec) => s.decks.reduce((n, d) => n + d.guns * d.shot, 0);
@@ -250,8 +324,13 @@ export function halfWidth(spec: ShipSpec, f: number): number {
   const t = f / (spec.length / 2);
   const b = spec.beam / 2;
   if (t > 1 || t < -1) return 0;
+  if (spec.form === 'steel') {
+    // A long fine bow, full amidships, and a narrow cruiser stern.
+    if (t > 0.1) return b * (1 - Math.pow((t - 0.1) / 0.9, 1.9));
+    return t < -0.35 ? b * (1 - 0.74 * Math.pow((-t - 0.35) / 0.65, 1.7)) : b;
+  }
   // A monitor's raft is pointed at both ends.
-  if (spec.turret) return b * Math.sqrt(Math.max(0, 1 - Math.pow(Math.max(0, Math.abs(t) - 0.3) / 0.7, 2.3)));
+  if (spec.form === 'raft') return b * Math.sqrt(Math.max(0, 1 - Math.pow(Math.max(0, Math.abs(t) - 0.3) / 0.7, 2.3)));
   if (t > 0.3) return b * Math.sqrt(Math.max(0, 1 - Math.pow((t - 0.3) / 0.7, 2.3)));
   if (t < -0.45) return b * (1 - 0.32 * Math.pow((-t - 0.45) / 0.55, 2));
   return b;

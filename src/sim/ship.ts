@@ -14,6 +14,8 @@ export interface Gun {
   deck: number;
   shell: boolean;
   pivot: boolean;
+  /** Index of her turret, or -1 for a gun in the open or behind a port. */
+  mount: number;
   alive: boolean;
   /** Seconds until loaded. */
   timer: number;
@@ -75,8 +77,9 @@ export interface Ship {
   rudderHp: number;
   masts: Mast[];
   guns: Record<Side, Gun[]>;
-  /** Compass bearing the turret points along, for ships that have one. */
-  turret: number;
+  /** Compass bearing each turret points along, and each of the smaller mounts. */
+  turrets: number[];
+  secondary: { bearing: number; timer: number }[];
   ammo: AmmoId;
   crew: number;
   /** Resolve at which this crew gives up: bigger = more stubborn. */
@@ -107,6 +110,7 @@ export function createShip(
         deck,
         shell: !!d.shell,
         pivot: !!d.pivot,
+        mount: d.mount ?? -1,
         alive: true,
         timer: 0,
         fuse: null,
@@ -118,7 +122,7 @@ export function createShip(
     team,
     name,
     spec,
-    cmd: { helm: 0, sail: spec.masts.length ? 2 : 3, ammo: 'round', aim: { x: at.x, z: at.z - 1 }, fire: null },
+    cmd: { helm: 0, sail: spec.masts.length ? 2 : 3, ammo: spec.ammo[0], aim: { x: at.x, z: at.z - 1 }, fire: null },
     status: 'fighting',
     ...at,
     speed: spec.maxSpeed * 0.5,
@@ -139,12 +143,19 @@ export function createShip(
     rudderHp: 1,
     masts: spec.masts.map(() => ({ hp: 1, sail: 1, standing: true })),
     guns: { [-1]: battery(), [1]: battery() } as Record<Side, Gun[]>,
-    turret: at.heading + Math.PI / 2,
-    ammo: 'round',
+    turrets: spec.turrets.map((t) => wrap(at.heading + (t.stops ? t.blindAt + Math.PI : Math.PI / 2))),
+    secondary: spec.secondary.map((m) => ({ bearing: wrap(at.heading + m.face), timer: rng.range(0, 3) })),
+    ammo: spec.ammo[0],
     crew: spec.crew,
     stubbornness: 1,
     sinkTime: 0,
   };
+}
+
+/** Where a turret stands on the sea. */
+export function turretAt(s: Ship, i: number): { x: number; z: number } {
+  const fwd = forward(s.heading);
+  return { x: s.x + fwd.x * s.spec.turrets[i].f, z: s.z + fwd.z * s.spec.turrets[i].f };
 }
 
 /** A big ship pressed by her canvas buries her lower lee gunports, so they have to be shut. */
@@ -224,7 +235,7 @@ export function turnAuthority(s: Ship, speed: number): number {
 export const speedTau = (s: Ship, speed: number, target: number) =>
   target > speed
     ? TUNING.sailing.accelTau * Math.pow(s.spec.length / 48, 0.6)
-    : TUNING.sailing.decelTau * Math.pow(Math.max(1, s.spec.length / 48), 2);
+    : TUNING.sailing.decelTau * Math.pow(clamp(s.spec.length / 48, 1, 2), 2);
 
 export const inIrons = (s: Ship, wind: Wind) =>
   !underSteam(s) &&
@@ -269,15 +280,26 @@ export function sailShip(s: Ship, wind: Wind, dt: number) {
   const heel = beamWind * T.maxHeel * s.sail * rigFrac(s) * wind.strength + s.yawRate * -0.25;
   s.heel += (heel - s.heel) * clamp(dt / 1.8, 0, 1);
   s.rollPhase += (dt * Math.PI * 2) / T.rollPeriod;
-  s.roll = Math.sin(s.rollPhase) * T.rollAmp * (0.75 + 0.25 * Math.sin(s.rollPhase * 0.37));
+  s.roll = Math.sin(s.rollPhase) * T.rollAmp * s.spec.roll * (0.75 + 0.25 * Math.sin(s.rollPhase * 0.37));
 }
 
 export function workShip(s: Ship, dt: number) {
-  if (s.spec.turret && s.status === 'fighting') {
-    const off = wrap(Math.atan2(s.cmd.aim.x - s.x, s.z - s.cmd.aim.z) - s.turret);
-    const most = s.spec.turret.turn * dt;
-    s.turret = wrap(s.turret + clamp(off, -most, most));
-  }
+  if (s.status === 'fighting')
+    s.spec.turrets.forEach((t, i) => {
+      const at = turretAt(s, i);
+      const want = Math.atan2(s.cmd.aim.x - at.x, at.z - s.cmd.aim.z);
+      const most = t.turn * dt;
+      if (!t.stops) {
+        s.turrets[i] = wrap(s.turrets[i] + clamp(wrap(want - s.turrets[i]), -most, most));
+        return;
+      }
+      // Measured from the middle of her clear arc, so she never swings through the upperworks.
+      const rest = s.heading + t.blindAt + Math.PI;
+      const limit = Math.PI - t.blind;
+      const now = wrap(s.turrets[i] - rest);
+      const goal = clamp(wrap(want - rest), -limit, limit);
+      s.turrets[i] = wrap(rest + clamp(now + clamp(goal - now, -most, most), -limit, limit));
+    });
   const hands = crewFrac(s);
   if (s.cmd.ammo !== s.ammo && s.status === 'fighting') {
     s.ammo = s.cmd.ammo;
@@ -308,3 +330,6 @@ export function workShip(s: Ship, dt: number) {
 
 export const maxRange = (ammo: AmmoId) =>
   (AMMO[ammo].speed ** 2 * Math.sin(2 * TUNING.gunnery.maxElevation)) / TUNING.gunnery.gravity;
+
+/** Guns of the age of steel, that open fire from far outside anyone else's reach. */
+export const longArm = (s: ShipSpec) => maxRange(s.ammo[0]) > 1000;

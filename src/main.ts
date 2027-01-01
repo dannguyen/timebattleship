@@ -25,10 +25,10 @@ setTouch(matchMedia('(pointer: coarse)').matches);
 type Mode = 'menu' | 'battle' | 'over';
 let mode: Mode = 'menu';
 let battle: Battle;
-let own: SpecId = 'monitor';
+let own: SpecId = 'yamato';
 /** Who you meet, in the order they were added. */
-let foes: SpecId[] = ['seventyfour', 'frigate32', 'frigate32'];
-let lastFoe: SpecId = 'seventyfour';
+let foes: SpecId[] = ['victory', 'threedecker', 'seventyfour', 'seventyfour', 'seventyfour', 'frigate', 'frigate32', 'frigate32'];
+let lastFoe: SpecId = 'victory';
 /** The enemy you're dealing with: the panel, the camera and touch aiming all go by her. */
 let target: Ship;
 let paused = false;
@@ -90,8 +90,8 @@ function fire(rolling: boolean) {
   if (mode !== 'battle' || paused || player.status !== 'fighting') return;
   const side = sideOf(player, player.cmd.aim);
   const name = side > 0 ? 'Starboard' : 'Port';
-  if (!solve(player, side, player.cmd.aim, player.ammo).bears) hud.say(masked(player, bearing(player.cmd.aim.x - player.x, player.cmd.aim.z - player.z)) ? 'Pilot house is in the way. Turn her.' : player.spec.turret ? 'Turret’s still swinging round.' : 'Guns won’t bear. Turn her.');
-  else if (loadedFrac(player, side) === 0) hud.say(player.spec.turret ? 'Still loading.' : `${name} battery still loading.`);
+  if (!solve(player, side, player.cmd.aim, player.ammo).bears) hud.say(masked(player, bearing(player.cmd.aim.x - player.x, player.cmd.aim.z - player.z)) ? 'Pilot house is in the way. Turn her.' : player.spec.turrets.length ? 'Turret’s still swinging round.' : 'Guns won’t bear. Turn her.');
+  else if (loadedFrac(player, side) === 0) hud.say(player.spec.turrets.length ? 'Still loading.' : `${name} battery still loading.`);
   else player.cmd.fire = { side, rolling };
 }
 
@@ -175,9 +175,9 @@ addEventListener('keydown', (e) => {
   const cmd = battle.player.cmd;
   if (e.code === 'KeyW' || e.code === 'ArrowUp') cmd.sail = Math.min(3, cmd.sail + 1);
   if (e.code === 'KeyS' || e.code === 'ArrowDown') cmd.sail = Math.max(0, cmd.sail - 1);
-  if (e.code === 'Digit1') setAmmo('round');
-  if (e.code === 'Digit2') setAmmo('chain');
-  if (e.code === 'Digit3') setAmmo('grape');
+  const pick = /^Digit([1-9])$/.exec(e.code);
+  const ammo = pick && battle.player.spec.ammo[+pick[1] - 1];
+  if (ammo) setAmmo(ammo);
   if (e.code === 'Space') fire(false);
   if (e.code === 'KeyF') fire(true);
 });
@@ -208,7 +208,7 @@ canvas.addEventListener('pointerdown', (e) => {
   fire(e.button === 2 || e.shiftKey);
 });
 addEventListener('contextmenu', (e) => e.preventDefault());
-const zoomBy = (k: number) => (scene.zoom = clamp(scene.zoom * k, 190, 950));
+const zoomBy = (k: number) => scene.zoomBy(k);
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault();
   zoomBy(Math.exp(clamp(e.deltaY, -120, 120) * 0.0016));
@@ -236,7 +236,7 @@ function updateAim() {
   const near = nearestTo(aim, left);
   if (!near || near === target) return;
   // Pointing at a ship picks her out. Otherwise stay with the last one.
-  if (target.status !== 'fighting' || Math.hypot(near.x - aim.x, near.z - aim.z) < 70) target = near;
+  if (target.status !== 'fighting' || Math.hypot(near.x - aim.x, near.z - aim.z) < scene.reach) target = near;
 }
 
 /** Steering takes a thumb, so an aim point laid near an enemy stays with her. You still judge the lead. */
@@ -247,7 +247,7 @@ function aimByTouch(e: PointerEvent) {
   const p = scene.pick(mouse.x, mouse.y);
   const near = nearestTo(p, fightingEnemies()) ?? target;
   const off = { x: p.x - near.x, z: p.z - near.z };
-  follow = Math.hypot(off.x, off.z) < 70 ? off : null;
+  follow = Math.hypot(off.x, off.z) < scene.reach ? off : null;
   if (follow) target = near;
 }
 
@@ -329,7 +329,8 @@ function report(events: WorldEvent[]) {
   for (const e of events) {
     if (e.type === 'hit' && e.result.kind === 'rake') mine(e.ship) ? raked++ : raking++;
     if (e.type === 'hit' && e.result.kind === 'armour') mine(e.ship) ? bounced.me++ : bounced.foe++;
-    if (e.type === 'mast') {
+    // When she blows up, the masts go without saying.
+    if (e.type === 'mast' && !e.ship.blownUp) {
       const m = e.ship.spec.masts[e.index].name;
       if (mine(e.ship)) hud.say(`Our ${m} has gone by the board!`, 'bad');
       else hud.say(`${her(e.ship)} ${m} is down!`, 'good');

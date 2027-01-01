@@ -18,7 +18,7 @@ import {
   type Ship,
   type Side,
 } from './ship';
-import { firesShell } from './specs';
+import { clearShare, firesShell } from './specs';
 import type { Controller, World } from './world';
 
 export interface AiOptions {
@@ -107,7 +107,7 @@ export function createCaptain(opts: AiOptions): Controller {
 
     const side: Side = offBeam(me, 1, lead) ** 2 < offBeam(me, -1, lead) ** 2 ? 1 : -1;
     const sol = solve(me, side, me.cmd.aim, me.ammo);
-    const inReach = r < maxRange(me.ammo) * (me.ammo === 'round' ? (isLong(prefer) ? 0.9 : 0.62) : 0.8);
+    const inReach = r < maxRange(me.ammo) * (me.ammo === me.spec.ammo[0] || me.ammo === 'ap' ? (isLong(prefer) ? 0.9 : 0.62) : 0.8);
     const ready = loadedFrac(me, side);
     const live = me.guns[side].filter((g) => g.alive).length / me.guns[side].length;
     const raking = Math.abs(Math.cos(bearing(me.x - foe.x, me.z - foe.z) - foe.heading)) > 0.8;
@@ -122,7 +122,7 @@ export function createCaptain(opts: AiOptions): Controller {
 }
 
 /** Is a consort in, or nearly in, the path of a broadside at this point? */
-function friendInTheWay(world: World, me: Ship, at: { x: number; z: number }): boolean {
+export function friendInTheWay(world: World, me: Ship, at: { x: number; z: number }): boolean {
   const dx = at.x - me.x;
   const dz = at.z - me.z;
   const r = Math.hypot(dx, dz) || 1;
@@ -145,6 +145,8 @@ function wantsToRun(me: Ship, foe: Ship): boolean {
 }
 
 function chooseAmmo(me: Ship, foe: Ship, dist: number, fleeing: boolean): AmmoId {
+  // High explosive bursts on the outside of thick armour.
+  if (me.spec.ammo.includes('ap')) return foe.spec.armour > 20 ? 'ap' : 'he';
   // Chain and grape only rattle on iron.
   if (firesShell(me.spec) || foe.spec.armour) return 'round';
   if (fleeing) return 'chain';
@@ -162,7 +164,7 @@ function steer(me: Ship, plan: Plan) {
 }
 
 function choosePlan(world: World, me: Ship, foe: Ship, fleeing: boolean, prefer: number, last: Plan | null): Plan {
-  const friends = world.ships.filter((s) => s !== me && s !== foe && s.status !== 'sunk' && Math.hypot(s.x - me.x, s.z - me.z) < 320);
+  const friends = world.ships.filter((s) => s !== me && s !== foe && s.status !== 'sunk' && Math.hypot(s.x - me.x, s.z - me.z) < 320 + me.spec.length);
   let best: Plan | null = null;
   for (let i = 0; i < 24; i++) {
     const heading = wrap(i * 15 * DEG);
@@ -217,12 +219,14 @@ function imagine(world: World, me: Ship, foe: Ship, others: Ship[], heading: num
     const weight = Math.exp(-t / 16);
 
     let now = 0;
-    if (r < 42) now -= 3 * (1 - r / 60);
+    const room = Math.max(42, 0.36 * (me.spec.length + foe.spec.length));
+    if (r < room) now -= 3 * (1 - r / (room * 1.43));
     // Everyone else, friend or foe, struck or not, is something to keep clear of.
     for (const o of others) {
       const od = forward(o.heading);
       const q = Math.hypot(o.x + od.x * o.speed * t - x, o.z + od.z * o.speed * t - z);
-      if (q < 85) now -= 2.6 * (1 - q / 85);
+      const berth = Math.max(85, 0.5 * (me.spec.length + o.spec.length));
+      if (q < berth) now -= 2.6 * (1 - q / berth);
     }
     // Lying in irons is the worst place to be.
     if (!steaming && Math.abs(windAngle(h, wind)) < noGo(me.spec)) now -= speed < 2.5 ? 1.2 : 0.25;
@@ -230,11 +234,11 @@ function imagine(world: World, me: Ship, foe: Ship, others: Ship[], heading: num
     const close = clamp(1.25 - r / 300, 0, 1);
     const sternOn = back > 2.5 || back < -2.5 ? 1.5 : 0;
     const bowOn = Math.abs(back) < 0.5 ? 0.9 : 0;
-    const bears = me.spec.turret ? Math.abs(rel) > me.spec.turret.blind : Math.abs(Math.sin(rel)) > 0.86;
+    const bears = battery(me, rel);
     const loaded = readyBy(me, rel > 0 ? 1 : -1, t);
-    const mine = isLong(prefer) ? clamp(1.25 - r / 700, 0, 1) : close;
-    const shot = bears ? mine * loaded * (1 + sternOn + bowOn) : 0;
-    const underFire = (foe.spec.turret ? Math.abs(back) > foe.spec.turret.blind : Math.abs(Math.sin(back)) > 0.86) ? close * readyBy(foe, back > 0 ? 1 : -1, t) : 0;
+    const mine = isLong(prefer) ? clamp(1.25 - r / (prefer * 2.25), 0, 1) : close;
+    const shot = bears * mine * loaded * (1 + sternOn + bowOn);
+    const underFire = battery(foe, back) * close * readyBy(foe, back > 0 ? 1 : -1, t);
     const exposed = Math.abs(rel) > 2.5 ? 1.6 : Math.abs(rel) < 0.5 ? 1 : 0.35;
 
     if (fleeing) {
@@ -250,6 +254,9 @@ function imagine(world: World, me: Ship, foe: Ship, others: Ship[], heading: num
   }
   return score;
 }
+
+/** Share of her guns that can be pointed at something this far round from her bow. */
+const battery = (s: Ship, rel: number) => (s.spec.turrets.length ? clearShare(s.spec, rel) : Math.abs(Math.sin(rel)) > 0.86 ? 1 : 0);
 
 function readyBy(s: Ship, side: Side, t: number): number {
   const guns = s.guns[side];
