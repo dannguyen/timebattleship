@@ -14,10 +14,13 @@ const CELLS = 300;
 
 export class Ocean {
   readonly mesh: THREE.Mesh;
+  /** The same water for a camera near the surface: fine underfoot, and out to the horizon. */
+  readonly near: THREE.Mesh;
   private uniforms = {
     uTime: { value: 0 },
     uWaves: { value: WAVES.map(() => new THREE.Vector4()) },
     uWindDir: { value: new THREE.Vector2(0, 1) },
+    uLow: { value: 0 },
   };
   private time = 0;
   private windAngle: number | null = null;
@@ -29,6 +32,8 @@ export class Ocean {
       Object.assign(sh.uniforms, this.uniforms);
       const common = /* glsl */ `
         uniform float uTime;
+        uniform float uLow;
+        varying float vCalm;
         uniform vec4 uWaves[${WAVES.length}];
         varying vec3 vSea;
       `;
@@ -37,9 +42,11 @@ export class Ocean {
         /* glsl */ `
         vec3 transformed = position;
         vec3 wp = (modelMatrix * vec4(position, 1.0)).xyz;
+        // Far off, the sheet is too coarse to carry the swell.
+        vCalm = mix(1.0, 1.0 - smoothstep(250.0, 900.0, length(position.xz)), uLow);
         for (int i = 0; i < ${WAVES.length}; i++) {
           vec4 w = uWaves[i];
-          transformed.y += w.z * sin(dot(wp.xz, w.xy) - w.w);
+          transformed.y += vCalm * w.z * sin(dot(wp.xz, w.xy) - w.w);
         }
         vSea = vec3(wp.x, transformed.y, wp.z);`,
       );
@@ -74,8 +81,12 @@ export class Ocean {
           float e = 0.7;
           float c0 = chop(vSea.xz);
           vec2 fine = vec2(chop(vSea.xz + vec2(e, 0.0)) - c0, chop(vSea.xz + vec2(0.0, e)) - c0) / e;
-          slope = slope * 1.6 + fine * 0.6;
-          normal = normalize((viewMatrix * vec4(normalize(vec3(-slope.x, 1.0, -slope.y)), 0.0)).xyz);`,
+          slope = (slope * 1.6 + fine * 0.6) * mix(0.22, 1.0, vCalm);
+          normal = normalize((viewMatrix * vec4(normalize(vec3(-slope.x, 1.0, -slope.y)), 0.0)).xyz);
+          // Seen at a low angle, water is mostly sky.
+          float glance = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 4.0) * uLow;
+          diffuseColor.rgb *= 1.0 - glance * 0.7;
+          totalEmissiveRadiance += vec3(0.25, 0.34, 0.39) * glance * 0.62;`,
         )
         .replace(
           '#include <color_fragment>',
@@ -88,13 +99,17 @@ export class Ocean {
           vec3 sea = mix(deep, shoal, lift * 0.55 + ch * 0.16 + patches * 0.22);
           // Whitecaps break on the crests.
           float cap = smoothstep(1.46, 1.95, ch + vSea.y * 0.26) * smoothstep(0.25, 0.8, vnoise(mat2(0.8, 0.6, -0.6, 0.8) * vSea.xz * 0.45) * 0.6 + vnoise(mat2(0.6, -0.8, 0.8, 0.6) * vSea.xz * 1.3) * 0.4);
-          sea = mix(sea, vec3(0.72, 0.80, 0.80), cap * 0.6);
+          sea = mix(sea, vec3(0.72, 0.80, 0.80), cap * 0.6 * mix(0.35, 1.0, vCalm));
           diffuseColor.rgb = sea;`,
         );
     };
     this.mesh = new THREE.Mesh(geo, mat);
     this.mesh.receiveShadow = true;
     this.mesh.frustumCulled = false;
+    this.near = new THREE.Mesh(rings(), mat);
+    this.near.receiveShadow = true;
+    this.near.frustumCulled = false;
+    this.near.visible = false;
   }
 
   /** `spread` stretches the sheet of water when the camera stands far off. */
@@ -121,6 +136,14 @@ export class Ocean {
     this.mesh.position.set(Math.round(focus.x / cell) * cell, 0, Math.round(focus.z / cell) * cell);
   }
 
+  /** Swaps to the sheet for a low camera standing here, or back. */
+  low(at: THREE.Vector3 | null) {
+    this.near.visible = !!at;
+    this.mesh.visible = !at;
+    this.uniforms.uLow.value = at ? 1 : 0;
+    if (at) this.near.position.set(at.x, 0, at.z);
+  }
+
   reset() {
     this.windAngle = null;
   }
@@ -130,4 +153,25 @@ export class Ocean {
     for (const w of this.uniforms.uWaves.value) y += w.z * Math.sin(x * w.x + z * w.y - w.w);
     return y;
   }
+}
+
+/** A disc whose cells grow with distance, from half a metre to hundreds. */
+function rings() {
+  const [R, A] = [260, 256];
+  const pos = new Float32Array((R + 1) * A * 3);
+  const index: number[] = [];
+  for (let i = 0; i <= R; i++)
+    for (let j = 0; j < A; j++) {
+      const r = 20 * (Math.exp(i * 0.0248) - 1);
+      const a = (j / A) * Math.PI * 2;
+      pos.set([Math.cos(a) * r, 0, Math.sin(a) * r], (i * A + j) * 3);
+      if (i === R) continue;
+      const [p, q] = [i * A + j, i * A + ((j + 1) % A)];
+      index.push(p, q, p + A, q, q + A, p + A);
+    }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(pos.length).map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+  g.setIndex(index);
+  return g;
 }

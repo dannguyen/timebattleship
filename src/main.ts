@@ -2,14 +2,15 @@ import { aimHigh, createCaptain } from './sim/ai';
 import { FLEET, MAX_ENEMIES, createBattle, entry, fleetOf, outcome, type Battle, type Outcome } from './sim/battle';
 import { TUNING, type AmmoId } from './sim/config';
 import { leadOn, masked, sideOf, solve } from './sim/gunnery';
-import { bearing, clamp, forward } from './sim/math';
-import { loadedFrac, longArm, portsShut, pressure, type Ship } from './sim/ship';
+import { bearing, clamp, forward, wrap } from './sim/math';
+import { loadedFrac, longArm, maxRange, portsShut, pressure, type Ship } from './sim/ship';
 import { ERAS, SPECS, broadsideWeight, gunCount, type SpecId } from './sim/specs';
 import type { WorldEvent } from './sim/world';
 import { Sound } from './view/audio';
 import { Hud } from './view/hud';
-import { Scene } from './view/scene';
+import { Scene, type View } from './view/scene';
 
+const canvas = document.querySelector<HTMLCanvasElement>('#sea')!;
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
 const sound = new Sound();
 const scene = new Scene(document.querySelector('canvas')!, sound);
@@ -32,6 +33,10 @@ let lastFoe: SpecId = 'victory';
 /** The enemy you're dealing with: the panel, the camera and touch aiming all go by her. */
 let target: Ship;
 let paused = false;
+/** Which camera the player wants. The menu always shows the overhead one. */
+let view: View = 'map';
+/** The browser won't let us hold the mouse, so looking round works without. */
+let noLock = false;
 let ended = 0;
 const keys = new Set<string>();
 const mouse = { x: innerWidth / 2, y: innerHeight / 2 };
@@ -59,11 +64,54 @@ function setMode(m: Mode) {
   document.body.dataset.mode = m === 'menu' ? 'menu' : 'battle';
   $('#verdict').hidden = m !== 'over';
   setPaused(false);
+  showView();
 }
 
 function setPaused(p: boolean) {
   paused = p;
   $('#paused').hidden = !p;
+  holdMouse();
+}
+
+/** In the low views the mouse turns your head, so the browser has to give it up. */
+function holdMouse() {
+  const want = mode === 'battle' && !paused && view !== 'map';
+  const held = document.pointerLockElement === canvas;
+  if (want && !held && !noLock) {
+    // Refused just after Esc; the next click asks again.
+    const asked = canvas.requestPointerLock() as Promise<void> | undefined;
+    asked?.catch((e: DOMException) => (noLock ||= e.name === 'NotSupportedError' || e.name === 'WrongDocumentError'));
+  } else if (!want && held) document.exitPointerLock();
+}
+
+function showView() {
+  const on = mode === 'menu' ? 'map' : view;
+  document.body.dataset.view = on;
+  scene.setView(on, battle.player, target);
+}
+
+const VIEWS: View[] = ['map', 'deck', 'close'];
+function nextView() {
+  view = VIEWS[(VIEWS.indexOf(view) + 1) % VIEWS.length];
+  showView();
+  holdMouse();
+  hud.say({ map: 'Overhead.', deck: 'On deck. Look round with the mouse; the wheel is your spyglass.', close: `Alongside the ${target.name}.` }[view]);
+}
+
+/** What the crosshair is on from deck level. Ships are judged by bearing, since a low eye can't judge range on the water. */
+function sighted() {
+  const eye = scene.sight;
+  let best: { foe: Ship; x: number; z: number; off: number; d: number } | null = null;
+  for (const foe of fightingEnemies()) {
+    const [dx, dz] = [foe.x - eye.x, foe.z - eye.z];
+    const d = Math.hypot(dx, dz);
+    const b = bearing(dx, dz);
+    const half = Math.atan((foe.spec.length * 0.5 * Math.abs(Math.sin(foe.heading - b)) + foe.spec.beam / 2) / d);
+    const off = Math.abs(wrap(b - eye.yaw)) - half;
+    const f = forward(eye.yaw);
+    if (off < 0.13 * eye.slack && (!best || off < best.off)) best = { foe, x: eye.x + f.x * d, z: eye.z + f.z * d, off, d };
+  }
+  return best;
 }
 
 function showMenu() {
@@ -194,6 +242,7 @@ addEventListener('keydown', (e) => {
   if (!first) return;
   if (e.code === 'KeyP' || e.code === 'Escape') setPaused(!paused);
   if (e.code === 'KeyM') toggleSound();
+  if (e.code === 'KeyV' && !paused) nextView();
   if (e.code === 'Minus') zoomBy(1.2);
   if (e.code === 'Equal') zoomBy(1 / 1.2);
   if (paused) return;
@@ -221,8 +270,12 @@ addEventListener('pointermove', (e) => {
   if (e.pointerType === 'touch') return dragSea(e);
   mouse.x = e.clientX;
   mouse.y = e.clientY;
+  if (mode === 'battle' && !paused && view !== 'map' && (document.pointerLockElement === canvas || noLock || e.buttons)) scene.turn(clamp(e.movementX, -200, 200), clamp(e.movementY, -200, 200));
 });
-const canvas = $('#sea');
+document.addEventListener('pointerlockchange', () => {
+  // Esc gives the mouse back without telling us, so take it as a pause.
+  if (!document.pointerLockElement && mode === 'battle' && view !== 'map' && !paused) setPaused(true);
+});
 canvas.addEventListener('pointerdown', (e) => {
   if (e.pointerType === 'touch') {
     fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -232,7 +285,9 @@ canvas.addEventListener('pointerdown', (e) => {
   }
   mouse.x = e.clientX;
   mouse.y = e.clientY;
-  if (e.button === 0) layGuns(mouse.x, mouse.y);
+  if (e.button !== 0) return;
+  if (mode === 'battle' && view !== 'map' && !noLock && !document.pointerLockElement) return holdMouse();
+  layGuns(mouse.x, mouse.y);
 });
 addEventListener('contextmenu', (e) => e.preventDefault());
 const zoomBy = (k: number) => scene.zoomBy(k);
@@ -253,7 +308,7 @@ function updateAim() {
   const left = fightingEnemies();
   // Stay to watch her go for a while before turning to the next.
   if (target.status === 'fighting') lastAlive = battle.world.time;
-  if (target.status !== 'fighting' && left.length && battle.world.time - lastAlive > 8) target = nearestTo(longArm(player.spec) ? target : player, left)!;
+  if (target.status !== 'fighting' && left.length && battle.world.time - lastAlive > 8 && !(view === 'close' && target.status === 'sinking')) target = nearestTo(longArm(player.spec) ? target : player, left)!;
   if (laid?.on && laid.on.status !== 'fighting') {
     // She's beaten. Leave the guns pointing where they are until told otherwise.
     const { aim } = player.cmd;
@@ -280,6 +335,23 @@ const trackOf = (foe: Ship) => (longArm(battle.player.spec) ? leadOn(battle.play
 function layGuns(x: number, y: number) {
   const { player } = battle;
   if (mode !== 'battle' || paused || player.status !== 'fighting') return;
+  if (view !== 'map') {
+    const seen = view === 'deck' ? sighted() : target.status === 'fighting' ? { foe: target, x: target.x, z: target.z, off: 0 } : null;
+    if (seen) {
+      const { foe } = seen;
+      target = foe;
+      const auto = longArm(player.spec) && seen.off < 0.02;
+      if (view === 'close' && !auto) {
+        // Nothing to judge the lead by from over there, so the gunners make their own guess.
+        const at = leadOn(player, foe, player.ammo);
+        laid = { on: foe, x: at.x - foe.x, z: at.z - foe.z };
+      } else laid = { on: foe, x: auto ? 0 : seen.x - trackOf(foe).x, z: auto ? 0 : seen.z - trackOf(foe).z };
+    } else if (view === 'deck') {
+      const p = scene.pick(innerWidth / 2, innerHeight / 2);
+      laid = { on: null, bearing: scene.sight.yaw, range: clamp(Math.hypot(p.x - player.x, p.z - player.z), 40, maxRange(player.ammo)) };
+    } else return hud.say('She’s beaten. Press Q for the next ship.');
+    return updateAim();
+  }
   const p = scene.pick(x, y);
   const inSpot = scene.inSpot(x, y) && target.status === 'fighting';
   const gap = (a: { x: number; z: number }) => Math.hypot(a.x - p.x, a.z - p.z);
@@ -492,7 +564,7 @@ function finish(o: Outcome) {
 const spot = $('#spot');
 function showSpot() {
   const { player } = battle;
-  const far = mode === 'battle' && longArm(player.spec) && target.status !== 'sunk';
+  const far = mode === 'battle' && view !== 'close' && longArm(player.spec) && target.status !== 'sunk';
   const d = Math.hypot(target.x - player.x, target.z - player.z);
   const on = far && d > (spot.hidden ? 900 : 700);
   if (spot.hidden === on) spot.hidden = !on;
@@ -525,6 +597,8 @@ function frame(now: number) {
     hud.update(player, target, world.wind);
     hud.track(target, (e) => scene.project(e.x, e.z), player);
   }
+  const seen = mode === 'battle' && view === 'deck' ? sighted() : null;
+  $('#sight span').textContent = seen ? `${seen.foe.name}, ${Math.round(seen.d / 10) * 10} m` : '';
   showSpot();
   showOrders();
   const fighting = mode === 'battle' && player.status === 'fighting' && !ended && !!laid;

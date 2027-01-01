@@ -811,3 +811,44 @@ b small {
 .touching #hud #orders {
   font-size: 13px;
 }
+#sight {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: none;
+  text-align: center;
+  pointer-events: none;
+}
+body[data-view='deck'] #sight {
+  display: block;
+}
+#sight i {
+  position: absolute;
+  left: -13px;
+  top: -13px;
+  width: 26px;
+  height: 26px;
+  background:
+    linear-gradient(#fff, #fff) 50% 0 / 2px 8px no-repeat,
+    linear-gradient(#fff, #fff) 50% 100% / 2px 8px no-repeat,
+    linear-gradient(#fff, #fff) 0 50% / 8px 2px no-repeat,
+    linear-gradient(#fff, #fff) 100% 50% / 8px 2px no-repeat;
+  filter: drop-shadow(0 0 2px #03181d);
+  opacity: 0.85;
+}
+#sight span {
+  position: absolute;
+  top: 24px;
+  left: -140px;
+  width: 280px;
+  text-shadow: 0 1px 4px #03181d, 0 0 2px #03181d;
+}
+body:not([data-view='map']) #spot .desk {
+  display: none;
+}
+/* Down at deck level the middle of the screen is for looking through. */
+body:not([data-view='map']):not(.touching) #mine {
+  left: 236px;
+  translate: none;
+  transform: none;
+}

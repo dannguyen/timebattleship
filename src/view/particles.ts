@@ -39,6 +39,8 @@ export class Particles {
   private shape: THREE.InstancedBufferAttribute;
   private geo: THREE.InstancedBufferGeometry;
   private seeds: Float32Array;
+  /** How thick it looks close to, and how far off it reaches full strength. */
+  readonly veil = { value: new THREE.Vector2(1, 8) };
 
   constructor(private opts: Options) {
     const n = opts.capacity;
@@ -56,12 +58,14 @@ export class Particles {
     geo.setAttribute('aShape', this.shape);
     geo.instanceCount = 0;
     const mat = new THREE.ShaderMaterial({
+      uniforms: { uVeil: this.veil },
       transparent: true,
       depthWrite: false,
       side: THREE.DoubleSide,
       blending: opts.additive ? THREE.AdditiveBlending : THREE.NormalBlending,
       vertexShader: /* glsl */ `
         attribute vec3 aPos; attribute vec4 aCol; attribute vec2 aShape;
+        uniform vec2 uVeil;
         varying vec2 vUv; varying vec4 vCol; varying float vSeed;
         void main() {
           vCol = aCol; vSeed = aShape.y;
@@ -71,7 +75,7 @@ export class Particles {
           ${
             opts.flat
               ? 'gl_Position = projectionMatrix * viewMatrix * vec4(aPos + vec3(q.x, 0.0, q.y), 1.0);'
-              : 'gl_Position = projectionMatrix * (viewMatrix * vec4(aPos, 1.0) + vec4(q, 0.0, 0.0));'
+              : 'vec4 mv = viewMatrix * vec4(aPos, 1.0); vCol.a *= uVeil.x * smoothstep(0.5, uVeil.y, -mv.z); gl_Position = projectionMatrix * (mv + vec4(q, 0.0, 0.0));'
           }
         }`,
       fragmentShader: /* glsl */ `

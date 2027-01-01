@@ -1,15 +1,17 @@
 import * as THREE from 'three';
 import { AMMO, TUNING, type AmmoId } from '../sim/config';
 import type { Solution } from '../sim/gunnery';
-import { clamp, forward, starboard } from '../sim/math';
+import { bearing, clamp, forward, starboard, wrap } from '../sim/math';
 import { longArm, maxRange, type Ship, type Side } from '../sim/ship';
-import type { Era } from '../sim/specs';
+import { halfWidth, type Era } from '../sim/specs';
 import type { World, WorldEvent } from '../sim/world';
 import { PLUNGE } from '../sim/death';
 import { Lifeboats } from './lifeboats';
 import { Debris } from './debris';
 import { Ocean } from './ocean';
 import { Particles } from './particles';
+import { sheer } from './shapes';
+import { HAZE, makeSky } from './sky';
 import { ShipModel, type Livery } from './shipModel';
 import type { Sound } from './audio';
 
@@ -41,6 +43,11 @@ const LIVERIES: Record<Era, Livery[]> = {
 const PITCH = 50 * (Math.PI / 180);
 const MAX_SHOTS = 4000;
 
+/** Overhead, standing on your own deck, or close alongside the ship you're dealing with. */
+export type View = 'map' | 'deck' | 'close';
+
+const WIDE = 64;
+
 export class Scene {
   readonly renderer: THREE.WebGLRenderer;
   readonly camera = new THREE.PerspectiveCamera(30, 1, 10, 9000);
@@ -65,6 +72,17 @@ export class Scene {
   private shots: THREE.InstancedMesh;
   private aim = new AimOverlay();
   private focus = new THREE.Vector3();
+  view: View = 'map';
+  /** Where a low camera is looking: a compass bearing, and up from level. */
+  private look = { yaw: 0, pitch: 0 };
+  private fov = WIDE;
+  /** How far off the close camera stands, in lengths of the ship it is watching. */
+  private off = 1;
+  private beside = new THREE.Vector3();
+  private reachOut = 60;
+  private sky = makeSky();
+  private fog = new THREE.FogExp2(HAZE, 0);
+  private wounds: { ship: Ship; x: number; y: number; z: number; size: number }[] = [];
   private shake = 0;
   private wakeClock = 0;
   private calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -95,12 +113,13 @@ export class Scene {
     this.sun.shadow.mapSize.set(shadows, shadows);
     this.sun.shadow.bias = -0.0004;
     this.sun.shadow.normalBias = 0.5;
-    this.scene.add(this.sun, this.sun.target);
+    this.scene.add(this.sun, this.sun.target, this.sky);
+    this.scene.fog = this.fog;
 
     const ball = new THREE.SphereGeometry(0.55, 8, 6).scale(1, 1, 2.6);
     this.shots = new THREE.InstancedMesh(ball, new THREE.MeshBasicMaterial({ color: 0x0b0b0d }), MAX_SHOTS);
     this.shots.frustumCulled = false;
-    this.scene.add(this.ocean.mesh, this.shots, this.debris.mesh, this.boats.group, this.foam.mesh, this.spray.mesh, this.smoke.mesh, this.flash.mesh, this.aim.group);
+    this.scene.add(this.ocean.mesh, this.ocean.near, this.shots, this.debris.mesh, this.boats.group, this.foam.mesh, this.spray.mesh, this.smoke.mesh, this.flash.mesh, this.aim.group);
     this.lead = new THREE.Mesh(
       new THREE.RingGeometry(0.72, 1, 4, 1).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: 0xe3a53c, transparent: true, opacity: 0.95, depthTest: false, side: THREE.DoubleSide }),
@@ -127,7 +146,10 @@ export class Scene {
     for (const p of [this.smoke, this.foam, this.spray, this.flash]) p.clear();
     this.debris.clear();
     this.boats.clear();
+    this.wounds = [];
     this.ocean.reset();
+    // Whoever shows the view next sets it up afresh for this fight.
+    this.view = 'map';
     // A fleet action shares the same smoke budget.
     this.puffs = clamp(13 - world.ships.length, world.ships.length > 25 ? 3 : 5, 11);
     for (const ship of world.ships) {
@@ -144,7 +166,48 @@ export class Scene {
     }
   }
 
+  /** Changes camera. A low one starts out looking at the enemy. */
+  setView(view: View, me: Ship, foe: Ship) {
+    if (view === this.view) return;
+    this.view = view;
+    const at = bearing(foe.x - me.x, foe.z - me.z);
+    if (view === 'deck') this.look = { yaw: at, pitch: -0.03 };
+    if (view === 'close') {
+      this.look = { yaw: at + 0.55, pitch: -0.2 };
+      this.beside.set(foe.x, 0, foe.z);
+      this.off = 1;
+    }
+    this.fov = WIDE;
+    const cam = this.camera;
+    [cam.near, cam.far, cam.fov] = view === 'map' ? [10, 9000, 30] : [0.5, 14000, this.fov];
+    cam.up.set(0, 1, 0);
+    cam.updateProjectionMatrix();
+    this.focus.set(me.x, 0, me.z);
+  }
+
+  /** Turns your head, by pixels of mouse movement. */
+  turn(dx: number, dy: number) {
+    const k = 0.0021 * (this.view === 'deck' ? this.camera.fov / WIDE : 1);
+    this.look.yaw = wrap(this.look.yaw + dx * k);
+    this.look.pitch = clamp(this.look.pitch - dy * k, this.view === 'deck' ? -1.2 : -1.35, this.view === 'deck' ? 1.2 : 0.15);
+  }
+
+  /** Where the eye is and which way it looks, for judging what the crosshair is on. */
+  get sight() {
+    const { x, z } = this.camera.position;
+    return { x, z, yaw: this.look.yaw, slack: this.camera.fov / WIDE };
+  }
+
   zoomBy(k: number) {
+    if (this.view === 'deck') {
+      // A spyglass, in effect.
+      this.fov = clamp(this.fov * k, 3.5, 78);
+      return;
+    }
+    if (this.view === 'close') {
+      this.off = clamp(this.off * k, 0.3, 3.5);
+      return;
+    }
     this.zoom = clamp(this.zoom * k, this.vast ? 130 : 90, this.vast ? 4000 : 1400);
   }
 
@@ -190,7 +253,10 @@ export class Scene {
 
   /** Screen position of a point on the sea, in pixels. */
   project(x: number, z: number, y = 0) {
-    const p = new THREE.Vector3(x, y, z).project(this.camera);
+    const p = new THREE.Vector3(x, y, z).applyMatrix4(this.camera.matrixWorldInverse);
+    // Behind a low camera: off the near side of the screen.
+    if (p.z > -0.5) return { x: innerWidth / 2 + (p.x < 0 ? -1e4 : 1e4), y: innerHeight / 2 };
+    p.applyMatrix4(this.camera.projectionMatrix);
     return { x: ((p.x + 1) / 2) * innerWidth, y: ((1 - p.y) / 2) * innerHeight };
   }
 
@@ -201,13 +267,16 @@ export class Scene {
         if (e.weight > 500) this.sound.explosion(this.earshot(e.x, e.z) + 250);
         this.models.get(e.ship.id)?.kick(e.side, e.gun);
         this.sound.gun(this.earshot(e.x, e.z));
-        if (e.ship.id === playerId) this.shake = Math.min(1, this.shake + 0.09);
+        if (e.ship.id === playerId) this.shake = Math.min(1, this.shake + (e.weight > 500 && this.view === 'deck' ? 0.3 : 0.09));
       } else if (e.type === 'splash') {
         this.splash(e.x, e.z, e.big ? bulk(e.weight) : 0.35);
         if (e.big) this.sound.splash(this.earshot(e.x, e.z));
       } else if (e.type === 'hit') {
         this.splinters(e.x, e.y, e.z, e.result.kind, world);
         this.smash(e);
+        if (!['rig', 'deck', 'armour'].includes(e.result.kind) && e.weight > 3 && this.wounds.length < 240)
+          this.wounds.push({ ship: e.ship, x: e.x, y: e.y, z: e.z, size: clamp(Math.cbrt(e.weight / 24) * (e.result.exploded ? 1.3 : 0.62), 0.35, 2.6) });
+        this.jar(e.x, e.z, 0.3);
         if (e.result.exploded) this.blast(e.x, e.y + 1, e.z, bulk(e.weight));
         if (e.result.exploded && e.weight > 500) this.sound.explosion(this.earshot(e.x, e.z));
         if (e.result.kind !== 'rig' && e.result.kind !== 'deck') e.result.kind === 'armour' ? this.sound.clang(this.earshot(e.x, e.z)) : this.sound.hit(this.earshot(e.x, e.z));
@@ -313,8 +382,16 @@ export class Scene {
     }
   }
 
+  /** Anything striking close to a low camera shakes it. */
+  private jar(x: number, z: number, k: number) {
+    if (this.view === 'map') return;
+    const d = Math.hypot(x - this.camera.position.x, z - this.camera.position.z);
+    this.shake = Math.min(1.3, this.shake + k * clamp(1 - d / 130, 0, 1));
+  }
+
   private blast(x: number, y: number, z: number, k: number) {
     const r = Math.random;
+    this.jar(x, z, 0.35 * k);
     this.flash.add({ x, y, z, life: 0.16 + 0.1 * k, size: 3 * k, grow: 5 * k, alpha: 1, color: [1, 0.66, 0.24] });
     for (let i = 0; i < 6 + 5 * k; i++) {
       const g = 0.12 + r() * 0.22;
@@ -532,7 +609,7 @@ export class Scene {
     this.aim.update(ship, side, sol, ammo, ready);
   }
 
-  render(world: World, subject: Ship, other: Ship | null, simDt: number, dt: number) {
+  private overhead(subject: Ship, other: Ship | null, dt: number) {
     // Follow the player, leaning towards the enemy so both stay in view.
     const lean = { x: 0, z: 0 };
     if (other) {
@@ -552,7 +629,6 @@ export class Scene {
     const below = this.spot && this.camera.aspect < 1 ? -0.05 : 0.045;
     this.focus.z += (subject.z + lean.z + this.zoomNow * below - this.focus.z) * ease;
     this.zoomNow += (this.zoom * this.standoff - this.zoomNow) * (1 - Math.exp(-dt * 5));
-    this.shake *= Math.exp(-dt * 4);
     const jolt = this.calm ? 0 : this.shake * this.shake * 2.2;
     const t = performance.now() / 1000;
     this.camera.position.set(
@@ -564,8 +640,60 @@ export class Scene {
     const up = 9 * clamp(1 - (this.zoomNow - 90) / 250, 0, 1);
     this.camera.position.y += up;
     this.camera.lookAt(this.focus.x, up, this.focus.z);
+  }
 
-    const span = clamp(this.zoomNow * 0.62, 75, 1500);
+  /** Puts the eye on deck, or alongside the other ship. Call once the ships have been moved for this frame. */
+  private lowCamera(subject: Ship, other: Ship | null, dt: number) {
+    const cam = this.camera;
+    const { yaw, pitch } = this.look;
+    const way = new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
+    const up = new THREE.Vector3(0, 1, 0);
+    if (this.view === 'deck') {
+      const root = this.models.get(subject.id)!.root;
+      root.updateWorldMatrix(true, false);
+      cam.position.copy(perch(subject, yaw - subject.heading)).applyMatrix4(root.matrixWorld);
+      // The horizon tilts as she rolls, though your head makes up for some of it.
+      if (!this.calm) up.lerp(new THREE.Vector3(0, 1, 0).transformDirection(root.matrixWorld), 0.6);
+    } else {
+      if (other) {
+        const k = Math.hypot(other.x - this.beside.x, other.z - this.beside.z) > 1500 ? 1 : 1 - Math.exp(-dt * 6);
+        this.beside.x += (other.x - this.beside.x) * k;
+        this.beside.z += (other.z - this.beside.z) * k;
+        this.beside.y = other.spec.deckHeight * 0.7 + (other.spec.form === 'timber' ? 5 : 3);
+        this.reachOut = other.spec.length * 0.8 + 18;
+      }
+      let d = this.reachOut * this.off;
+      // Don't back into our own ship when she's close alongside.
+      const gap = Math.hypot(subject.x - this.beside.x, subject.z - this.beside.z);
+      const toMe = Math.abs(wrap(bearing(subject.x - this.beside.x, subject.z - this.beside.z) - yaw - Math.PI));
+      if (other !== subject && toMe < 0.7) d = Math.min(d, Math.max(22, gap - subject.spec.beam));
+      cam.position.copy(this.beside).addScaledVector(way, -d);
+    }
+    cam.position.y = Math.max(cam.position.y, this.ocean.height(cam.position.x, cam.position.z) + 1.4);
+    const t = performance.now() / 1000;
+    const jolt = this.calm ? 0 : this.shake * this.shake;
+    cam.position.x += Math.sin(t * 61) * jolt * 0.35;
+    cam.position.y += Math.sin(t * 47) * jolt * 0.35;
+    const k = jolt * 0.03 * (cam.fov / WIDE);
+    way.x += Math.sin(t * 53) * k;
+    way.y += Math.sin(t * 67) * k;
+    cam.up.copy(up);
+    cam.lookAt(cam.position.clone().add(way));
+    cam.fov += ((this.view === 'deck' ? this.fov : 50) - cam.fov) * (1 - Math.exp(-dt * 10));
+    cam.updateProjectionMatrix();
+    cam.updateMatrixWorld();
+    this.focus.set(cam.position.x, 0, cam.position.z);
+    this.ocean.low(cam.position);
+    this.sky.position.copy(cam.position);
+    (this.sky.material as THREE.ShaderMaterial).uniforms.uTime.value = t;
+  }
+
+  render(world: World, subject: Ship, other: Ship | null, simDt: number, dt: number) {
+    const low = this.view !== 'map';
+    if (!low) this.overhead(subject, other, dt);
+    this.shake *= Math.exp(-dt * 4);
+    const watched = this.view === 'close' && other ? other.spec.length : 0;
+    const span = low ? Math.max(190, watched * 0.9) : clamp(this.zoomNow * 0.62, 75, 1500);
     const cam = this.sun.shadow.camera;
     if (Math.abs(cam.right - span) > 4) {
       cam.left = cam.bottom = -span;
@@ -576,8 +704,10 @@ export class Scene {
     }
     // Snap the light to whole shadow texels so edges don't crawl as the camera follows.
     const snap = (span * 2) / this.sun.shadow.mapSize.x;
-    const sx = Math.round(this.focus.x / snap) * snap;
-    const sz = Math.round(this.focus.z / snap) * snap;
+    const f = forward(this.look.yaw);
+    const lit = this.view === 'close' ? this.beside : low ? { x: this.focus.x + f.x * 100, z: this.focus.z + f.z * 100 } : this.focus;
+    const sx = Math.round(lit.x / snap) * snap;
+    const sz = Math.round(lit.z / snap) * snap;
     this.sun.target.position.set(sx, 0, sz);
     this.sun.position.set(sx - 420, 520, sz - 260);
 
@@ -591,18 +721,38 @@ export class Scene {
     const view = this.zoomNow * (0.55 + 0.4 * Math.max(1, this.camera.aspect)) + 150;
     for (const m of this.models.values()) {
       const s = m.ship;
+      const away = Math.hypot(s.x - this.focus.x, s.z - this.focus.z);
       const seen =
+        (low && away < 7000) ||
         Math.hypot(s.x - this.focus.x, s.z - this.focus.z) < view + s.spec.length ||
         (!!this.spot && Math.hypot(s.x - this.spotFocus.x, s.z - this.spotFocus.z) < 520);
       // A wooden ship's small work is lost from far off. The battleship is big enough to show hers.
-      m.setFine(s.spec.form === 'steel' ? !this.handheld || this.zoomNow < 1500 : this.zoomNow < (this.handheld && s !== subject ? 750 : 1050));
+      m.setFine(low ? s === subject || away * (this.camera.fov / WIDE) < 450 : s.spec.form === 'steel' ? !this.handheld || this.zoomNow < 1500 : this.zoomNow < (this.handheld && s !== subject ? 750 : 1050));
       m.setPlain(this.handheld && s !== subject && this.zoomNow > 1100 && this.models.size > 16 && s.spec.form === 'timber');
       if (seen) m.update(simDt, world.wind, this.ocean);
       else m.root.visible = false;
     }
+    // A few holes a frame: each means feeling for the planking.
+    for (const w of this.wounds.splice(0, 8)) this.models.get(w.ship.id)?.scar(w.x, w.y, w.z, w.size);
+    this.sky.visible = low;
+    this.fog.density = low ? 0.00015 : 0;
+    if (low) this.lowCamera(subject, other, dt);
+    else this.ocean.low(null);
     // The marker stays the same size on the screen it is likeliest to be read from.
     this.lead.scale.setScalar(this.spot ? 9 : Math.max(7, this.zoomNow * 0.009));
     for (const o of [this.laid, this.proposal]) o.scale.setScalar(this.spot ? 20 : Math.max(9, this.zoomNow * 0.02));
+    for (const o of [this.lead, this.laid, this.proposal]) {
+      o.quaternion.identity();
+      if (!low) continue;
+      // Lying on the sea they'd be edge on, so stand them up to face you.
+      o.quaternion.copy(this.camera.quaternion).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2));
+      o.position.y = 5;
+      o.scale.setScalar(o.position.distanceTo(this.camera.position) * (this.camera.fov / WIDE) * (o === this.lead ? 0.018 : 0.035));
+    }
+    this.aim.plain(low);
+    if (this.view === 'close') this.aim.group.visible = false;
+    // True to life, your own smoke would hide everything you came to see.
+    this.smoke.veil.value.set(this.view === 'deck' ? 0.5 : low ? 0.75 : 1, this.view === 'deck' ? 70 : low ? 25 : 8);
     if (simDt > 0) this.wakes(world, simDt);
     this.boats.update(simDt, world.ships, (x, z) => this.ocean.height(x, z));
     const wx = -Math.sin(world.wind.from) * 7 * world.wind.strength;
@@ -633,7 +783,17 @@ export class Scene {
     cam.updateProjectionMatrix();
     cam.position.set(this.spotFocus.x, Math.sin(PITCH) * stand, this.spotFocus.z + Math.cos(PITCH) * stand);
     cam.lookAt(this.spotFocus);
+    const low = this.view !== 'map';
+    this.ocean.low(null);
+    this.sky.visible = false;
+    this.fog.density = 0;
     this.ocean.place(this.spotFocus);
+    // The marks were stood up for the other camera. Lay them flat for this one.
+    const marks = [this.lead, this.laid, this.proposal].map((o) => ({ o, q: o.quaternion.clone(), k: o.scale.x }));
+    for (const { o } of marks) {
+      o.quaternion.identity();
+      o.scale.setScalar(o === this.lead ? 9 : 20);
+    }
     const y = innerHeight - b.bottom;
     const shadows = this.renderer.shadowMap;
     shadows.autoUpdate = false;
@@ -643,8 +803,24 @@ export class Scene {
     this.renderer.render(this.scene, cam);
     this.renderer.setScissorTest(false);
     this.renderer.setViewport(0, 0, innerWidth, innerHeight);
+    for (const { o, q, k } of marks) {
+      o.quaternion.copy(q);
+      o.scale.setScalar(k);
+    }
+    if (low) this.ocean.low(this.camera.position);
     shadows.autoUpdate = true;
   }
+}
+
+/** Where you stand on your own ship, in her own axes, looking this far round from the bow. You walk to the rail you look over. */
+function perch({ spec }: Ship, rel: number) {
+  const [s, c] = [Math.sin(rel), Math.cos(rel)];
+  // Round the bridge, a third of the way up the tower.
+  // Looking aft, you lean out over one wing of it or the other, clear of the funnel.
+  if (spec.form === 'steel') return new THREE.Vector3(c > 0 ? s * 15 : clamp(s * 5, -1, 1) * 15, 22, -(6 + Math.max(0, c) * 18));
+  if (spec.form === 'raft') return new THREE.Vector3(s * 1.6, spec.deckHeight + spec.turrets[0].height + 2.5, -(spec.turrets[0].f + c * 1.6));
+  const f = -0.2 * spec.length + c * 2.5;
+  return new THREE.Vector3(s * halfWidth(spec, f) * 0.7, spec.deckHeight + sheer(spec, f) + 2.9, -f);
 }
 
 /** How much bigger than a shell gun's its flash, splash and burst should look. */
@@ -704,6 +880,11 @@ class AimOverlay {
     this.ring = new THREE.Mesh(new THREE.RingGeometry(0.93, 1, 48).rotateX(-Math.PI / 2), mat(0.9));
     for (const o of [this.arc, this.edge, this.circle, this.rim, this.fall, this.ring]) o.renderOrder = 3;
     this.group.add(this.arc, this.edge, this.circle, this.rim, this.fall, this.ring);
+  }
+
+  /** From deck level, only the fall of shot is worth drawing. */
+  plain(on: boolean) {
+    if (on) this.arc.visible = this.edge.visible = this.circle.visible = this.rim.visible = false;
   }
 
   update(ship: Ship | null, side: Side, sol: Solution | null, ammo: AmmoId, ready: number) {

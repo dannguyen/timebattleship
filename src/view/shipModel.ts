@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { toLocal } from '../sim/damage';
 import { PLUNGE } from '../sim/death';
 import { clamp, wrap } from '../sim/math';
 import { sideOf } from '../sim/gunnery';
@@ -355,6 +356,35 @@ interface MastView {
   fallSide: number;
 }
 
+const MAX_HOLES = 220;
+
+/** A ragged black hole with torn, pale wood round it, facing +z. */
+function holeShape() {
+  const pos: number[] = [];
+  const col: number[] = [];
+  const tri = (c: string, ...p: [number, number, number][]) => {
+    const k = new THREE.Color(c);
+    for (const q of p) {
+      pos.push(...q);
+      col.push(k.r, k.g, k.b);
+    }
+  };
+  const N = 11;
+  const at = (i: number, r: number, z: number): [number, number, number] => [Math.cos((i / N) * 6.283) * r, Math.sin((i / N) * 6.283) * r, z];
+  const out = Array.from({ length: N }, (_, i) => 0.42 + 0.16 * ((i * 7) % 5) / 4);
+  for (let i = 0; i < N; i++) {
+    const j = (i + 1) % N;
+    tri('#060403', [0, 0, 0.03], at(i, out[i], 0.03), at(j, out[j], 0.03));
+    // Splinters stand out from the edge.
+    tri(i % 3 ? '#8f6a42' : '#5a4028', at(i - 0.1, out[i] * 0.95, 0.02), at(i + 0.85, out[j] * 0.95, 0.02), at(i + 0.4, 0.62 + 0.2 * ((i * 5) % 4) / 3, 0.06));
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
 const smooth = (t: number) => {
   const k = clamp(t, 0, 1);
   return k * k * (3 - 2 * k);
@@ -379,6 +409,8 @@ export class ShipModel {
   private pennant: THREE.Object3D | null = null;
   private hull: THREE.Mesh;
   private small3: THREE.Mesh;
+  private holes: THREE.InstancedMesh | null = null;
+  private holed = 0;
   /** Once her back is broken: each part, the plane it is cut off at, and how she was before. */
   private halves: { part: THREE.Group; end: 1 | -1; middle: number; long: number; cut: THREE.Plane; local: THREE.Plane }[] = [];
 
@@ -835,9 +867,45 @@ export class ShipModel {
       this.halves.push({ part, end, middle, long: L / 2 - end * split, cut, local });
     }
     this.hull.visible = this.small3.visible = false;
+    if (this.holes) this.holes.visible = false;
     for (const g of this.fine) g.visible = false;
     for (const side of [-1, 1] as const) this.barrels[side].visible = false;
     for (const w of this.wheels) w.wheel.visible = w.cover.visible = false;
+  }
+
+  /** Leaves a hole in her side where a shot went in. The height is above the sea. */
+  scar(x: number, y: number, z: number, size: number) {
+    const { spec } = this.ship;
+    if (this.halves.length || this.ship.status === 'sunk') return;
+    const at = toLocal(this.ship, x, y, z);
+    const L = spec.length;
+    const f = clamp(at.f, -L * 0.48, L * 0.48);
+    const h = clamp(at.y, 0.2, spec.deckHeight + 0.8);
+    // Feel for the planking from outside: from astern or ahead for raking shot, otherwise from the beam.
+    const raking = Math.abs(at.f) > L * 0.47;
+    const side = at.s < 0 ? -1 : 1;
+    const from = raking ? new THREE.Vector3(clamp(at.s, -spec.beam * 0.3, spec.beam * 0.3), h, -Math.sign(at.f) * L) : new THREE.Vector3(side * spec.beam, h, -f);
+    const way = raking ? new THREE.Vector3(0, 0, Math.sign(at.f)) : new THREE.Vector3(-side, 0, 0);
+    this.root.updateWorldMatrix(true, false);
+    const hit = new THREE.Raycaster(from.applyMatrix4(this.root.matrixWorld), way.clone().transformDirection(this.root.matrixWorld)).intersectObject(this.hull, false)[0];
+    if (!hit?.face) return;
+    if (!this.holes) {
+      this.holes = new THREE.InstancedMesh(holeShape(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide }), MAX_HOLES);
+      this.holes.count = 0;
+      this.holes.frustumCulled = false;
+      this.root.add(this.holes);
+    }
+    const n = hit.face.normal.clone();
+    if (n.dot(way) > 0) n.negate();
+    const o = new THREE.Object3D();
+    o.position.copy(this.root.worldToLocal(hit.point)).addScaledVector(n, 0.05);
+    o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.random() * 6.3));
+    o.scale.set(size * (0.8 + Math.random() * 0.4), size * (0.8 + Math.random() * 0.4), 1);
+    o.updateMatrix();
+    // Past the limit, the oldest are forgotten.
+    this.holes.setMatrixAt(this.holed++ % MAX_HOLES, o.matrix);
+    this.holes.count = Math.min(MAX_HOLES, this.holed);
+    this.holes.instanceMatrix.needsUpdate = true;
   }
 
   private carry(part: THREE.Group, thing: THREE.Object3D, middle: number) {
