@@ -416,3 +416,215 @@ dd {
     width: 32vw;
   }
 }
+
+/* Touch: bigger targets, smaller read-outs, clear of the notch and home bar. */
+body:not(.touching) .touch,
+body.touching .desk {
+  display: none !important;
+}
+#sea,
+#hud {
+  touch-action: none;
+}
+body {
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+#menu {
+  justify-content: safe center;
+  padding-left: max(clamp(20px, 4vw, 52px), env(safe-area-inset-left));
+  padding-bottom: max(24px, env(safe-area-inset-bottom));
+}
+b small {
+  font-size: inherit;
+}
+.touching {
+  --l: max(10px, env(safe-area-inset-left));
+  --r: max(10px, env(safe-area-inset-right));
+  --t: max(10px, env(safe-area-inset-top));
+  --b: max(12px, env(safe-area-inset-bottom));
+}
+.touching #hud button {
+  pointer-events: auto;
+  touch-action: none;
+  background: var(--panel);
+}
+.touching #hud button svg {
+  width: 30px;
+  display: block;
+  margin: auto;
+  fill: var(--ink);
+}
+.touching #hud button.down {
+  background: var(--ochre);
+  color: #1d1405;
+}
+.touching #hud section {
+  padding: 8px 10px;
+}
+.touching #hud strong {
+  font-size: 15px;
+}
+.touching #hud span {
+  font-size: 13px;
+}
+.touching #wind {
+  top: var(--t);
+  left: var(--l);
+  gap: 8px;
+  padding-right: 10px !important;
+}
+.touching #wind svg {
+  width: 62px;
+}
+.touching #wind strong,
+.touching #wind span {
+  min-width: 86px;
+}
+.touching #wind strong {
+  font-size: 18px !important;
+}
+.touching #foe {
+  top: var(--t);
+  right: var(--r);
+  width: 158px;
+}
+.touching #foe-rate,
+.touching #foe-crew,
+.touching #sails .label,
+.touching #ammo kbd,
+.touching #ammo span,
+.touching #ammo small {
+  display: none;
+}
+.touching #tools {
+  position: absolute;
+  top: calc(var(--t) + 86px);
+  left: var(--l);
+  display: flex;
+  gap: 6px;
+}
+.touching #tools button {
+  width: 44px;
+  height: 44px;
+}
+.touching #tools svg {
+  width: 22px !important;
+}
+.touching #helm,
+.touching #triggers {
+  position: absolute;
+  bottom: var(--b);
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.touching #helm {
+  left: var(--l);
+}
+.touching #triggers {
+  right: var(--r);
+}
+.touching #helm button {
+  width: 70px;
+  height: 70px;
+}
+.touching #triggers button {
+  width: 70px;
+  height: 70px;
+  border-radius: 50%;
+}
+.touching #hud #broadside {
+  width: 84px;
+  height: 84px;
+  font-size: 20px;
+  background: #b93a2a;
+}
+.touching #hud #broadside.down {
+  background: var(--ochre);
+}
+.touching #sails {
+  left: var(--l);
+  bottom: calc(var(--b) + 80px);
+  background: none;
+  padding: 0 !important;
+  gap: 8px;
+}
+.touching #sails > button {
+  width: 46px;
+  height: 46px;
+  font-size: 24px;
+}
+.touching #sails .stack {
+  width: 40px;
+}
+.touching #sails i {
+  height: 11px;
+  width: 40px;
+  background: rgb(8 30 36 / 0.7);
+}
+.touching #sails i:nth-child(2) {
+  width: 32px;
+}
+.touching #sails i:nth-child(3) {
+  width: 24px;
+}
+.touching #sails i.on {
+  background: var(--ink);
+}
+.touching #ammo {
+  right: var(--r);
+  bottom: calc(var(--b) + 94px);
+  grid-template-columns: repeat(3, 58px);
+  background: none;
+  padding: 0 !important;
+}
+.touching #ammo button {
+  display: block;
+  text-align: center;
+  padding: 0;
+  height: 46px;
+}
+.touching #ammo button[aria-pressed='true'] {
+  background: var(--ochre);
+}
+.touching #mine {
+  width: 210px;
+  bottom: var(--b);
+}
+.touching #my-crew {
+  font-size: 13px;
+}
+.touching #log {
+  top: var(--t);
+  font-size: 16px;
+  width: min(360px, 38vw);
+}
+.touching #paused {
+  width: max-content;
+  max-width: 94vw;
+}
+.touching #paused button {
+  margin: 4px;
+}
+@media (orientation: portrait) {
+  .touching #mine {
+    translate: none;
+    left: auto;
+    right: var(--r);
+    bottom: auto;
+    top: calc(var(--t) + 116px);
+    width: 158px;
+  }
+  .touching #mine header {
+    display: block;
+  }
+  .touching #my-crew {
+    display: block;
+  }
+  .touching #log {
+    top: calc(var(--t) + 246px);
+    width: 88vw;
+  }
+}

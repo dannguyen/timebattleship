@@ -36,6 +36,8 @@ export class Scene {
   private calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   zoom = 480;
   private zoomNow = 620;
+  /** Narrow screens stand further off, so both ships still fit across. */
+  private standoff = 1;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -50,7 +52,8 @@ export class Scene {
 
     this.scene.add(new THREE.HemisphereLight(0xbcd8e0, 0x24403f, 1.5));
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(4096, 4096);
+    const shadows = matchMedia('(pointer: coarse)').matches ? 2048 : 4096;
+    this.sun.shadow.mapSize.set(shadows, shadows);
     this.sun.shadow.bias = -0.0004;
     this.sun.shadow.normalBias = 0.5;
     this.scene.add(this.sun, this.sun.target);
@@ -66,6 +69,7 @@ export class Scene {
   private resize() {
     this.renderer.setSize(innerWidth, innerHeight, false);
     this.camera.aspect = innerWidth / innerHeight;
+    this.standoff = clamp(1.15 / this.camera.aspect, 1, 2);
     this.camera.updateProjectionMatrix();
   }
 
@@ -267,14 +271,16 @@ export class Scene {
       const dz = other.z - subject.z;
       const d = Math.hypot(dx, dz) || 1;
       const pull = Math.min(d * 0.4, this.zoomNow * 0.15) * clamp(2.6 - d / 260, 0, 1);
-      lean.x = (dx / d) * pull;
+      // On a portrait phone there's little width to give away.
+      const across = this.zoomNow * 0.1 * this.camera.aspect;
+      lean.x = clamp((dx / d) * pull, -across, across);
       lean.z = (dz / d) * pull;
     }
     const ease = 1 - Math.exp(-dt * 2.2);
     this.focus.x += (subject.x + lean.x - this.focus.x) * ease;
     // Aim a little south of the ship so the panel along the bottom doesn't cover her.
     this.focus.z += (subject.z + lean.z + this.zoomNow * 0.045 - this.focus.z) * ease;
-    this.zoomNow += (this.zoom - this.zoomNow) * (1 - Math.exp(-dt * 5));
+    this.zoomNow += (this.zoom * this.standoff - this.zoomNow) * (1 - Math.exp(-dt * 5));
     this.shake *= Math.exp(-dt * 4);
     const jolt = this.calm ? 0 : this.shake * this.shake * 2.2;
     const t = performance.now() / 1000;
@@ -295,7 +301,7 @@ export class Scene {
       cam.updateProjectionMatrix();
     }
     // Snap the light to whole shadow texels so edges don't crawl as the camera follows.
-    const snap = (span * 2) / 4096;
+    const snap = (span * 2) / this.sun.shadow.mapSize.x;
     const sx = Math.round(this.focus.x / snap) * snap;
     const sz = Math.round(this.focus.z / snap) * snap;
     this.sun.target.position.set(sx, 0, sz);

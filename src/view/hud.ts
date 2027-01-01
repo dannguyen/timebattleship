@@ -84,8 +84,10 @@ export class Hud {
     for (const id of Object.keys(AMMO) as AmmoId[]) {
       const b = document.createElement('button');
       b.dataset.ammo = id;
-      b.innerHTML = `<kbd>${Object.keys(AMMO).indexOf(id) + 1}</kbd><b>${AMMO[id].name}</b><span>${AMMO[id].use}</span>`;
+      b.innerHTML = `<kbd>${Object.keys(AMMO).indexOf(id) + 1}</kbd><b>${AMMO[id].name.replace(/ ?shot/, '<small>$&</small>')}</b><span>${AMMO[id].use}</span>`;
       b.onclick = () => pickAmmo(id);
+      // iOS sends no click for a second finger, so react to the touch itself.
+      b.onpointerdown = () => pickAmmo(id);
       $('#ammo').append(b);
     }
   }

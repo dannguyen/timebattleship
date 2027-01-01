@@ -15,6 +15,13 @@ const sound = new Sound();
 const scene = new Scene(document.querySelector('canvas')!, sound);
 const hud = new Hud((a) => setAmmo(a));
 
+let touch = false;
+function setTouch(on: boolean) {
+  touch = on;
+  document.body.classList.toggle('touching', on);
+}
+setTouch(matchMedia('(pointer: coarse)').matches);
+
 type Mode = 'menu' | 'battle' | 'over';
 let mode: Mode = 'menu';
 let battle: Battle;
@@ -23,6 +30,10 @@ let paused = false;
 let ended = 0;
 const keys = new Set<string>();
 const mouse = { x: innerWidth / 2, y: innerHeight / 2 };
+/** Fingers on the sea (not on buttons), by pointer id. */
+const fingers = new Map<number, { x: number; y: number }>();
+/** Touch only: an aim point that travels with the enemy, as an offset from her. */
+let follow: { x: number; z: number } | null = null;
 
 const newSeed = () => (Math.random() * 2 ** 31) | 0;
 
@@ -53,6 +64,7 @@ function startBattle(id: SpecId) {
   foe = id;
   battle = createBattle(id, newSeed());
   ended = 0;
+  follow = touch ? { x: 0, z: 0 } : null;
   scene.load(battle.world, battle.player);
   hud.load(battle.player, battle.enemy);
   setMode('battle');
@@ -91,7 +103,7 @@ addEventListener('keydown', (e) => {
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
   if (!first) return;
   if (e.code === 'KeyP' || e.code === 'Escape') setPaused(!paused);
-  if (e.code === 'KeyM') sound.toggle();
+  if (e.code === 'KeyM') toggleSound();
   if (e.code === 'Minus') zoomBy(1.2);
   if (e.code === 'Equal') zoomBy(1 / 1.2);
   if (paused) return;
@@ -109,12 +121,21 @@ addEventListener('blur', () => {
   keys.clear();
   if (mode === 'battle') setPaused(true);
 });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && mode === 'battle') setPaused(true);
+});
 addEventListener('pointermove', (e) => {
+  if (e.pointerType === 'touch') return dragSea(e);
   mouse.x = e.clientX;
   mouse.y = e.clientY;
 });
 const canvas = $('#sea');
 canvas.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'touch') {
+    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (fingers.size === 1) aimByTouch(e);
+    return;
+  }
   mouse.x = e.clientX;
   mouse.y = e.clientY;
   if (mode !== 'battle') return;
@@ -129,8 +150,73 @@ canvas.addEventListener('wheel', (e) => {
 }, { passive: false });
 
 function updateAim() {
-  battle.player.cmd.aim = scene.pick(mouse.x, mouse.y);
+  const { enemy, player } = battle;
+  player.cmd.aim = touch && follow ? { x: enemy.x + follow.x, z: enemy.z + follow.z } : scene.pick(mouse.x, mouse.y);
 }
+
+/** Steering takes a thumb, so an aim point laid near the enemy stays with her. You still judge the lead. */
+function aimByTouch(e: PointerEvent) {
+  mouse.x = e.clientX;
+  mouse.y = e.clientY;
+  if (mode !== 'battle') return;
+  const { enemy } = battle;
+  const p = scene.pick(mouse.x, mouse.y);
+  const off = { x: p.x - enemy.x, z: p.z - enemy.z };
+  follow = Math.hypot(off.x, off.z) < 70 ? off : null;
+}
+
+function dragSea(e: PointerEvent) {
+  const f = fingers.get(e.pointerId);
+  if (!f) return;
+  const spread = () => {
+    const [a, b] = [...fingers.values()];
+    return Math.hypot(a.x - b.x, a.y - b.y) || 1;
+  };
+  const before = fingers.size === 2 ? spread() : 0;
+  f.x = e.clientX;
+  f.y = e.clientY;
+  if (before) zoomBy(before / spread());
+  else if (fingers.size === 1) aimByTouch(e);
+}
+for (const type of ['pointerup', 'pointercancel'] as const) addEventListener(type, (e) => fingers.delete(e.pointerId));
+// Stop Safari zooming the page itself.
+addEventListener('gesturestart', (e) => e.preventDefault());
+
+function onPress(sel: string, down: () => void, up?: () => void) {
+  const b = $(sel);
+  b.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    b.classList.add('down');
+    down();
+  });
+  // Touch pointers are captured by the button they start on, so these always arrive.
+  for (const type of ['pointerup', 'pointercancel'])
+    b.addEventListener(type, () => {
+      b.classList.remove('down');
+      up?.();
+    });
+}
+const holdKey = (sel: string, code: string) => onPress(sel, () => keys.add(code), () => keys.delete(code));
+holdKey('#port', 'KeyA');
+holdKey('#starboard', 'KeyD');
+holdKey('#fast', 'KeyT');
+const trim = (by: number) => {
+  if (!paused) battle.player.cmd.sail = clamp(battle.player.cmd.sail + by, 0, 3);
+};
+onPress('#more', () => trim(1));
+onPress('#less', () => trim(-1));
+onPress('#broadside', () => fire(false));
+onPress('#rolling', () => fire(true));
+$('#pause').onclick = () => setPaused(true);
+$('#resume').onclick = () => setPaused(false);
+$('#mute').onclick = toggleSound;
+
+function toggleSound() {
+  sound.toggle();
+  $('#mute').textContent = sound.muted ? 'Sound on' : 'Sound off';
+}
+// A laptop with a touchscreen gets whichever controls were used last.
+addEventListener('pointerdown', (e) => setTouch(e.pointerType === 'touch'), true);
 
 /** Turns events into what a lieutenant would shout. */
 function report(events: WorldEvent[]) {
