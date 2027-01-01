@@ -852,3 +852,47 @@ body:not([data-view='map']):not(.touching) #mine {
   translate: none;
   transform: none;
 }
+#picker #foes h2 {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+#picker #clear {
+  width: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 3px 10px;
+  font-size: 14px;
+  font-weight: 400;
+  background: rgb(243 234 212 / 0.16);
+}
+#picker #clear:hover:not(:disabled) {
+  background: #b83a2b;
+}
+#picker #clear:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+#view {
+  position: absolute;
+  left: 16px;
+  bottom: 100px;
+  padding: 7px 12px;
+  background: var(--panel);
+  border-radius: 4px;
+  pointer-events: auto;
+}
+#view:hover {
+  background: #24505a;
+}
+.touching #view {
+  left: 50%;
+  bottom: auto;
+  top: calc(var(--t) + 4px);
+  translate: -50% 0;
+}
+#fight:disabled {
+  opacity: 1;
+  background: #4a3a38;
+  cursor: default;
+}

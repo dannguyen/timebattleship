@@ -88,6 +88,7 @@ function holdMouse() {
 function showView() {
   const on = mode === 'menu' ? 'map' : view;
   document.body.dataset.view = on;
+  $('#view span').textContent = { map: 'Go on deck', deck: 'Go alongside the enemy', close: 'Go overhead' }[on];
   scene.setView(on, battle.player, target);
 }
 
@@ -183,7 +184,8 @@ function drawPicker() {
   $('#foes .about').innerHTML = foes.length ? `${total} ${entry(lastFoe).blurb}` : 'Tap a ship to add her.';
   const go = $<HTMLButtonElement>('#fight');
   go.disabled = !foes.length;
-  go.textContent = foes.length > 1 ? `Take on ${foes.length} ships` : 'Clear for action';
+  $<HTMLButtonElement>('#clear').disabled = !foes.length;
+  go.textContent = !foes.length ? 'Add an enemy to begin' : foes.length > 1 ? `Take on ${foes.length} ships` : 'Clear for action';
 }
 for (const list of ['#own', '#foes']) {
   const host = $(`${list} .ships`);
@@ -231,7 +233,16 @@ for (const b of document.querySelectorAll<HTMLElement>('#presets button'))
     lastFoe = foes[0] ?? lastFoe;
     drawPicker();
   };
+$('#clear').onclick = () => {
+  foes = [];
+  drawPicker();
+};
 $('#fight').onclick = startBattle;
+// Keep the keyboard on the ship, or Space would press this again instead of firing.
+$('#view').onclick = () => {
+  $('#view').blur();
+  if (mode === 'battle' && !paused) nextView();
+};
 $('#again').onclick = startBattle;
 $('#back').onclick = showMenu;
 $('#quit').onclick = showMenu;

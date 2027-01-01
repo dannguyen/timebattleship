@@ -61,6 +61,7 @@
         <button id="hold" aria-pressed="false">Hold</button>
       </div>
       <div id="spot" hidden><span class="desk">Click in here to lay the guns. <kbd>Q</kbd> next ship</span></div>
+      <button id="view" aria-label="Change view"><kbd class="desk">V</kbd> <span></span></button>
       <div id="sight" aria-hidden="true"><i></i><span></span></div>
       <div id="pointers"></div>
     </div>
@@ -70,7 +71,7 @@
       <p class="lede">Choose your ship, then add up to sixty enemies.</p>
       <div id="picker">
         <section id="own"><h2>You command</h2><div class="ships"></div><p class="about"></p></section>
-        <section id="foes"><h2>You meet</h2><div id="presets"><button data-n="8">8 ships</button><button data-n="24">24</button><button data-n="60">60</button><button data-n="0">None</button></div><div class="ships"></div><p class="about"></p></section>
+        <section id="foes"><h2>You meet <button id="clear">Clear all</button></h2><div id="presets"><button data-n="8">8 ships</button><button data-n="24">24</button><button data-n="60">60</button></div><div class="ships"></div><p class="about"></p></section>
       </div>
       <button id="fight">Clear for action</button>
       <dl class="touch">
