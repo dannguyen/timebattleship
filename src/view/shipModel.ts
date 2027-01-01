@@ -8,7 +8,7 @@ import { portsShut, type Ship, type Side, type Wind } from '../sim/ship';
 import { halfWidth, tierCount, type SecondarySpec, type ShipSpec, type TurretSpec } from '../sim/specs';
 import { crewSpots, figure, hullDetail, mastDetail, sailMap, shipsBoat } from './details';
 import type { Ocean } from './ocean';
-import { SPAR, box, lift, paint, sheer, spar, v } from './shapes';
+import { SPAR, box, lift, paint, sheer, spar, v, sternTop } from './shapes';
 
 /*
  * Model space: bow towards -z, starboard +x, origin at the waterline amidships.
@@ -44,7 +44,7 @@ function buildHull(spec: ShipSpec, liv: Livery): THREE.BufferGeometry {
     // The paddle frigates were black from rail to waterline.
     bands.push([deck.y - 1, y, 1, 1, spec.steam ? liv.hull : liv.stripe]);
   }
-  bands.push([y, d + 0.35, 1, 0.94, liv.hull], [d + 0.35, d + 1.1, 0.94, 0.92, liv.trim]);
+  bands.push([y, d + 0.35, 1, 0.94, spec.castle ? liv.trim : liv.hull], [d + 0.35, d + 1.1, 0.94, 0.92, liv.trim]);
   const stations: number[] = [];
   for (let i = 0; i <= 44; i++) stations.push(-L / 2 + (L * i) / 44);
   const parts: THREE.BufferGeometry[] = [];
@@ -106,15 +106,27 @@ function buildHull(spec: ShipSpec, liv: Livery): THREE.BufferGeometry {
 
   // Stern gallery.
   const sw = halfWidth(spec, -L / 2 + 0.01);
-  const sy = d * 0.82 + 1.6;
+  const sy = sternTop(spec);
   parts.push(box(sw * 1.9, 0.25, 0.5, 0, sy + 1.1, L / 2 + 0.2, liv.trim));
-  const tiers = tierCount(spec);
+  const tiers = tierCount(spec) + (spec.castle > 3 ? 1 : 0);
   for (let t = 0; t < tiers; t++)
     for (let i = -2; i <= 2; i++) parts.push(box(sw * 0.27, 1.3, 0.2, i * sw * 0.36, sy - t * 2.2, L / 2 + 0.05, '#e8c87a'));
   if (spec.oldRig) {
     // Spritsail yard under the bowsprit, its canvas furled for action.
     const [sy0, sz] = [d + 4, -L * 0.62];
-    parts.push(spar(v(-7, sy0, sz), v(7, sy0, sz), 0.2, 0.2), spar(v(-5.5, sy0 - 0.3, sz), v(5.5, sy0 - 0.3, sz), 0.4, 0.4, liv.sail));
+    parts.push(spar(v(-7, sy0, sz), v(7, sy0, sz), 0.2, 0.2));
+    if (!spec.castle) parts.push(spar(v(-5.5, sy0 - 0.3, sz), v(5.5, sy0 - 0.3, sz), 0.4, 0.4, liv.sail));
+    else {
+      // A little mast at the very end of the bowsprit, with its own top and yard.
+      const [ty, tz] = [d + 7.2, -L * 0.72];
+      parts.push(spar(v(0, ty - 0.6, tz), v(0, ty + 7.5, tz), 0.24, 0.12), paint(new THREE.CylinderGeometry(1, 0.7, 0.7, 10).translate(0, ty + 0.9, tz), '#5d4630'));
+      parts.push(spar(v(-3, ty + 5.2, tz - 0.3), v(3, ty + 5.2, tz - 0.3), 0.12, 0.12), spar(v(-2.4, ty + 4.95, tz - 0.3), v(2.4, ty + 4.95, tz - 0.3), 0.24, 0.24, liv.sail));
+      // The long low beakhead.
+      const head = (y: number, w: number, color: string) => parts.push(spar(v(0, d - y, -L * 0.46), v(0, d - y + 1, -L * 0.6), w, w * 0.6, color));
+      head(2.6, 0.6, liv.wale);
+      head(1.7, 0.35, '#c9a040');
+      for (const s of [1, -1]) parts.push(spar(v(s * halfWidth(spec, L * 0.44), d - 0.3, -L * 0.44), v(s * 0.3, d - 0.9, -L * 0.6), 0.16, 0.12, '#c9a040'));
+    }
   }
 
   // Deck furniture.
@@ -604,7 +616,7 @@ export class ShipModel {
 
   private buildMast(i: number, liv: Livery, wood: THREE.Material): MastView {
     const spec = this.ship.spec;
-    const lateen = spec.rig === 'lateen';
+    const lateen = spec.rig === 'lateen' || (spec.castle > 0 && i === 2);
     const m = spec.masts[i];
     const d = spec.deckHeight;
     const H = m.height - d;
@@ -659,13 +671,21 @@ export class ShipModel {
     }
     if (lateen) {
       // One long yard slung fore and aft, with a triangular sail beneath it.
-      const tack = v(0, 0.8, -H * 0.42);
-      const peak = v(0, H * 1.12, H * 0.34);
+      const up = i === 2 ? spec.castle * 0.75 : 0;
+      const tack = v(0, 0.8 + up, -H * 0.42);
+      const peak = v(0, H * (up ? 0.98 : 1.12), H * 0.34);
       poles.push(spar(tack, peak, 0.34, 0.14));
-      addSail(triangle(tack, peak, v(1.1, 1.6, H * 0.46)), i === 2 ? 2 : 1, root);
+      addSail(triangle(tack, peak, v(1.1, 1.6 + up, H * 0.46)), i === 2 ? 2 : 1, root);
     }
 
-    if (i === 0 && !lateen) {
+    if (i === 0 && spec.castle) {
+      // No jibs yet: a square spritsail hangs under the bowsprit instead.
+      const sprit = new THREE.Group();
+      sprit.position.set(0, 1.5, -(spec.length * 0.62 - m.f));
+      addSail(sailGeometry(12.5, 12.5, 4.6), 2, sprit);
+      sails[sails.length - 1].mesh.userData.square = true;
+      root.add(sprit);
+    } else if (i === 0 && !lateen) {
       const tip = (t: number) => v(0, 0.2 + 5 * t, -(spec.length * (0.5 + 0.22 * t) - m.f));
       addSail(triangle(tip(1), v(0, H * 0.82, -0.6), v(1.2, 3.4, -(spec.length * 0.5 - m.f) * 0.5)), 1, root);
       addSail(triangle(tip(0.45), v(0, H * 0.6, -0.6), v(1.2, 2.4, -2.6)), 2, root);
@@ -778,7 +798,7 @@ export class ShipModel {
       const order = s.sail >= 0.93 ? 3 : 1 + (s.sail - 0.4) / 0.32;
       for (const sail of m.sails) {
         const set = state.standing || m.fallen > 0 ? clamp(order - sail.setAt + 1, 0, 1) : 0;
-        const square = sail.mesh.parent === m.yards;
+        const square = sail.mesh.parent === m.yards || sail.mesh.userData.square;
         if (square) {
           sail.mesh.scale.y = 0.07 + 0.93 * set;
           const flutter = 1 + 0.05 * Math.sin(this.t * 2.3 + sail.setAt + i);

@@ -7,7 +7,7 @@ import { World, type Controller } from './world';
 
 export interface Entry {
   id: SpecId;
-  /** Her name under your colours, and under the enemy's. Invented, except for Nelson's ships, Perry's squadron, the monitors and the battleships. */
+  /** Her name under your colours, and under the enemy's. Invented, except for the 17th century's, Nelson's ships, Perry's squadron, the monitors and the battleships. */
   names: [string, string];
   blurb: string;
   /** How much an enemy crew will take before striking. */
@@ -17,6 +17,34 @@ export interface Entry {
 
 /** Every ship you can command or meet, oldest first. */
 export const FLEET: Entry[] = [
+  {
+    id: 'galleon',
+    names: ['Atocha', 'Santa Margarita'],
+    blurb: 'A treasure galleon, built to be boarded rather than to fight a broadside duel. High, slow and leewardly, with ten guns a side and soldiers who load them when they can.',
+    stubbornness: 0.85,
+    ai: { aimError: 0.09, reaction: 1.3, preferRange: 75 },
+  },
+  {
+    id: 'vasa',
+    names: ['Vasa', 'Äpplet'],
+    blurb: 'Splendid, and top-heavy. Full sail across the wind lays her over until the sea comes in at her gunports, which sank the real one twenty minutes into her first voyage. Take in sail before she heels too far.',
+    stubbornness: 0.95,
+    ai: { aimError: 0.08, reaction: 1.2, preferRange: 85 },
+  },
+  {
+    id: 'sovereign',
+    names: ['Sovereign of the Seas', 'San Salvador'],
+    blurb: 'King Charles’s gilded giant, with three full gun decks a century before they were common. An enormous broadside from short, wild-shooting guns, and a full minute’s wait for the next.',
+    stubbornness: 1,
+    ai: { aimError: 0.075, reaction: 1.1, preferRange: 90 },
+  },
+  {
+    id: 'sevenprov',
+    names: ['De Zeven Provinciën', 'Hollandia'],
+    blurb: 'De Ruyter’s flagship. Built for a line of battle, with 36-pounders below, and the best sailer and gunner of her century here.',
+    stubbornness: 1.05,
+    ai: { aimError: 0.06, reaction: 0.9, preferRange: 95 },
+  },
   {
     id: 'xebec',
     names: ['Salamander', 'Tramontana'],
@@ -132,7 +160,7 @@ export const MAX_ENEMIES = 60;
 
 /** A mixed fleet of any size, with the great ships leading. */
 export function fleetOf(n: number): SpecId[] {
-  const line: SpecId[] = ['victory', 'seventyfour', 'seventyfour', 'frigate', 'threedecker', 'seventyfour', 'agamemnon', 'frigate32', 'seventyfour', 'heavy', 'sloop', 'corvette'];
+  const line: SpecId[] = ['victory', 'seventyfour', 'seventyfour', 'frigate', 'threedecker', 'seventyfour', 'agamemnon', 'frigate32', 'seventyfour', 'heavy', 'sloop', 'corvette', 'sevenprov', 'sovereign', 'galleon', 'vasa'];
   return Array.from({ length: n }, (_, i) => line[i % line.length]);
 }
 

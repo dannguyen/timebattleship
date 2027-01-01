@@ -1,4 +1,4 @@
-import { AMMO, type AmmoId } from './config';
+import { AMMO, TUNING, type AmmoId } from './config';
 import { offBeam, solve } from './gunnery';
 import { DEG, Rng, bearing, clamp, forward, wrap } from './math';
 import {
@@ -92,6 +92,8 @@ export function createCaptain(opts: AiOptions): Controller {
     if (underSteam(me) && me.masts.length) me.cmd.sail = (fleeing || dist > Math.max(260, prefer + 120)) && !foul ? 3 : 2;
     else if (!me.masts.length) me.cmd.sail = 3;
     else me.cmd.sail = fleeing || dist > 260 || foul ? 3 : 2;
+    // Her captain knows better than to press a tender ship.
+    if (me.spec.tender > 1) me.cmd.sail = Math.abs(me.heel) > TUNING.gunnery.swampHeel * 0.92 ? 1 : Math.min(2, me.cmd.sail);
 
     ammoIn -= dt;
     if (ammoIn <= 0) {

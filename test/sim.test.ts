@@ -194,7 +194,8 @@ describe('the fleet', () => {
   for (const id of Object.keys(SPECS) as (keyof typeof SPECS)[]) {
     it(`lets the ${id} tack from a run-up`, () => {
       const s = make(id, 75 * DEG);
-      s.cmd.sail = 3;
+      // Full sail would lay a tender ship on her side.
+      s.cmd.sail = SPECS[id].tender > 1 ? 2 : 3;
       sail(s, 45, north, () => (s.cmd.helm = Math.max(-1, Math.min(1, wrap(75 * DEG - s.heading) * 4))));
       let t = 0;
       let across = 0;
@@ -204,8 +205,8 @@ describe('the fleet', () => {
         if (!across && wrap(s.heading) < -62 * DEG) across = t;
       });
       expect(across).toBeGreaterThan(0);
-      // The three-decker gets round, but only just.
-      expect(across).toBeLessThan(id === 'threedecker' ? 75 : 45);
+      // The three-decker and the high-built ships of the 1600s get round, but only just.
+      expect(across).toBeLessThan(id === 'threedecker' || SPECS[id].castle ? 75 : 45);
     });
   }
   it('lets a xebec sail closer to the wind than a square-rigger', () => {

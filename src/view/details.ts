@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp } from '../sim/math';
 import { halfWidth, tierCount, type ShipSpec } from '../sim/specs';
-import { SPAR, box, lift, paint, sheer, spar, v } from './shapes';
+import { SPAR, box, lift, paint, sheer, spar, v, sternTop } from './shapes';
 import type { Livery } from './shipModel';
 
 /* The small work on a ship: port lids, anchors, boats, rails, rigging and people. */
@@ -136,8 +136,8 @@ function timber(spec: ShipSpec, liv: Livery, lines: Lines): Solid[] {
   // Stern: glazing bars, quarter galleries, lanterns, carved taffrail and the rudder.
   const z = L / 2;
   const sw = hw(-z);
-  const sy = d * 0.82 + 1.6;
-  const tiers = tierCount(spec);
+  const sy = sternTop(spec);
+  const tiers = tierCount(spec) + (spec.castle > 3 ? 1 : 0);
   for (let t = 0; t < tiers; t++) {
     const y = sy - t * 2.2;
     for (let i = -2; i <= 2; i++) {
@@ -158,6 +158,19 @@ function timber(spec: ShipSpec, liv: Livery, lines: Lines): Solid[] {
   }
   parts.push(box(0.35, d * 0.75, 1.4, 0, d * 0.3, z + 0.75, liv.wale));
   parts.push(spar(v(0, taff - 0.5, z - 0.4), v(0, d + 14, z + 1), 0.13, 0.07));
+
+  if (spec.castle) {
+    // Carved and gilded from the waist aft: mouldings, and a row of figures under each.
+    for (const [y, from, to] of [[d + 0.2, -0.5, 0.47], [d * 0.9, -0.5, -0.12], [d * 0.8, -0.5, -0.27]]) moulding(y, 0.22, 0.18, GILT, from, to, 0.99);
+    for (let f = -L * 0.48; f < -L * 0.13; f += 1.25)
+      for (const s of [1, -1]) {
+        const y = lift(spec, d * 0.95, f) - 0.15;
+        parts.push(box(0.24, 1, 0.36, s * (hw(f) * 0.97 + 0.1), y, -f, GILT), ball(0.24, s * (hw(f) * 0.97 + 0.14), y + 0.62, -f, '#e8c9a0'));
+      }
+    for (let i = -3; i <= 3; i++) parts.push(box(0.34, 1.3, 0.3, (i / 3) * sw * 0.8, taff - 0.9, z + 0.2, GILT), ball(0.28, (i / 3) * sw * 0.8, taff - 0.05, z + 0.25, '#e8c9a0'));
+    // The royal arms.
+    parts.push(box(sw * 0.7, 1.5, 0.3, 0, taff + 0.2, z + 0.15, liv.flag[0]), box(sw * 0.34, 1, 0.34, 0, taff + 0.2, z + 0.17, liv.flag[1]));
+  }
 
   // Head: rails sweeping up to the figurehead, catheads and anchors.
   for (const s of [1, -1]) {
@@ -396,7 +409,7 @@ const DARKNOSE = '#22262a';
 export function mastDetail(spec: ShipSpec, i: number, yards: { y: number; half: number; sail: number }[]) {
   const m = spec.masts[i];
   const H = m.height - spec.deckHeight;
-  const lateen = spec.rig === 'lateen';
+  const lateen = spec.rig === 'lateen' || (spec.castle > 0 && i === 2);
   const solid: Solid[] = [];
   const lines = new Lines();
   const reach = H * (lateen ? 0.7 : 0.44);

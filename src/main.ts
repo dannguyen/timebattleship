@@ -3,7 +3,7 @@ import { FLEET, MAX_ENEMIES, createBattle, entry, fleetOf, outcome, type Battle,
 import { TUNING, type AmmoId } from './sim/config';
 import { leadOn, masked, sideOf, solve } from './sim/gunnery';
 import { bearing, clamp, forward, wrap } from './sim/math';
-import { loadedFrac, longArm, maxRange, portsShut, pressure, type Ship } from './sim/ship';
+import { loadedFrac, longArm, maxRange, portsShut, pressure, swamping, type Ship } from './sim/ship';
 import { ERAS, SPECS, broadsideWeight, gunCount, type SpecId } from './sim/specs';
 import type { WorldEvent } from './sim/world';
 import { Sound } from './view/audio';
@@ -50,6 +50,7 @@ let lastAlive = 0;
 /** The player has seen enough of the last ship sinking, and has been told how to say so. */
 let skipped = false;
 let hinted = false;
+let lastSwamp = -99;
 addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && hinted) skipped = true;
 });
@@ -132,6 +133,7 @@ function startBattle() {
   dazed = false;
   bounced = { me: 0, foe: 0, told: false };
   ended = lastAlive = 0;
+  lastSwamp = -99;
   skipped = hinted = false;
   laid = null;
   proposed = null;
@@ -516,6 +518,10 @@ function report(events: WorldEvent[]) {
   if (!shutWarned && (portsShut(player, 1) || portsShut(player, -1))) {
     shutWarned = true;
     hud.say('Lower lee ports are under water. Take in sail to open them.', 'bad');
+  }
+  if (swamping(player) && player.status === 'fighting' && battle.world.time - lastSwamp > 10) {
+    lastSwamp = battle.world.time;
+    hud.say('She’s heeling too far! The sea’s coming in at the gunports. Take in sail!', 'bad');
   }
   const t = battle.world.time;
   if (raked && t - lastRake.me > 12) {

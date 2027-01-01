@@ -17,6 +17,11 @@ import type { Sound } from './audio';
 
 /** By era, then by team. Ochre, varnish and painted upperworks give way to black with gun-deck stripes. */
 const LIVERIES: Record<Era, Livery[]> = {
+  // Tarred oak below, and painted, gilded castles above.
+  0: [
+    { hull: '#8a5a30', stripe: '#9c6a3a', wale: '#211a14', trim: '#24507c', sail: '#e6d8b8', flag: ['#1e4f86', '#f4ead0'] },
+    { hull: '#6a4226', stripe: '#7d5230', wale: '#1b1510', trim: '#a8281f', sail: '#d6c5a2', flag: ['#b3271e', '#f0c542'] },
+  ],
   1: [
     { hull: '#b98535', stripe: '#cf9c48', wale: '#1b1917', trim: '#24507c', sail: '#eee2c6', flag: ['#1e4f86', '#f4ead0'] },
     { hull: '#7d3f22', stripe: '#96502b', wale: '#1b1513', trim: '#b02c22', sail: '#d8c8a9', flag: ['#b3271e', '#f0c542'] },

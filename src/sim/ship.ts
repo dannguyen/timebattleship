@@ -178,6 +178,9 @@ export function turretAt(s: Ship, i: number): { x: number; z: number } {
 export const portsShut = (s: Ship, side: Side) =>
   s.spec.decks.length > 1 && s.spec.decks[0].y < TUNING.gunnery.lowPortHeight && side * s.heel > TUNING.gunnery.portShutHeel;
 
+/** What sank the Vasa: heeled so far that the sea pours in at the lower gunports. */
+export const swamping = (s: Ship) => s.spec.tender > 1 && Math.abs(s.heel) > TUNING.gunnery.swampHeel;
+
 /** Loaded, manned and able to run out. */
 export const canFire = (s: Ship, side: Side, g: Gun) =>
   g.alive && g.timer <= 0 && g.fuse === null && !(g.deck === 0 && portsShut(s, side));
@@ -293,7 +296,7 @@ export function sailShip(s: Ship, wind: Wind, dt: number) {
   s.x += (fwd.x * s.speed + stb.x * drift) * dt;
   s.z += (fwd.z * s.speed + stb.z * drift) * dt;
 
-  const heel = beamWind * T.maxHeel * s.sail * rigFrac(s) * wind.strength + s.yawRate * -0.25;
+  const heel = beamWind * T.maxHeel * s.spec.tender * s.sail * rigFrac(s) * wind.strength + s.yawRate * -0.25;
   s.heel += (heel - s.heel) * clamp(dt / 1.8, 0, 1);
   s.rollPhase += (dt * Math.PI * 2) / T.rollPeriod;
   s.roll = Math.sin(s.rollPhase) * T.rollAmp * s.spec.roll * (0.75 + 0.25 * Math.sin(s.rollPhase * 0.37));
@@ -333,7 +336,7 @@ export function workShip(s: Ship, dt: number) {
   if (s.status === 'sinking') return;
   const D = TUNING.damage;
   s.leak = Math.max(0, s.leak - D.leakRepair * hands * dt * 10);
-  const inflow = s.leak + (s.hull < 0.25 ? (0.25 - s.hull) * D.floodFromHull * 4 : 0);
+  const inflow = s.leak + (swamping(s) ? TUNING.gunnery.swampRate : 0) + (s.hull < 0.25 ? (0.25 - s.hull) * D.floodFromHull * 4 : 0);
   const bulkheads = s.spec.form === 'steel' && s.hull > 0.5 ? Math.max(s.flood, TUNING.soft.floodCap) : 1;
   s.flood = clamp(s.flood + (inflow - D.pumpRate * hands) * dt, 0, bulkheads);
   if (s.fire > 0) {

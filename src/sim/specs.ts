@@ -74,7 +74,7 @@ export interface SecondarySpec {
 }
 
 /** For grouping and paintwork only. A newer ship wins through her guns, shells, aim and engines. */
-export const ERAS = { 1: '18th century', 2: 'Early 19th century', 3: 'Perry’s Black Ships', 4: 'Ironclads', 5: 'Second World War' } as const;
+export const ERAS = { 0: '17th century', 1: '18th century', 2: 'Early 19th century', 3: 'Perry’s Black Ships', 4: 'Ironclads', 5: 'Second World War' } as const;
 export type Era = keyof typeof ERAS;
 
 export interface ShipSpec {
@@ -105,6 +105,10 @@ export interface ShipSpec {
   rig: 'square' | 'lateen';
   /** Older ships carry a lateen yard on the mizzen and a spritsail yard under the bowsprit. */
   oldRig: boolean;
+  /** How far the stern towers above the usual height, in metres. Ships of the 1600s also set a spritsail and a lateen mizzen. */
+  castle: number;
+  /** Multiplies heel. A tender ship lies right over, and can take in water through her lower ports. */
+  tender: number;
   /** No square sails on the mizzen. */
   barque: boolean;
   steam: SteamSpec | null;
@@ -143,11 +147,13 @@ const gunhouse = (f: number, base: number, blindAt: number): TurretSpec => ({
 const triple = (f: number, s: number, y: number, face: number): SecondarySpec => ({ f, s, y, face, guns: 3, shot: 123, reload: 15, range: 620, radius: 4.2, arc: (s ? 75 : 140) * DEG });
 const twin = (f: number, s: number, side: number): SecondarySpec => ({ f, s, y: 14, face: (side * Math.PI) / 2, guns: 2, shot: 51, reload: 9, range: 480, radius: 2.3, arc: 75 * DEG });
 
-type Draft = Omit<ShipSpec, 'gunHeight' | 'masts' | 'rig' | 'oldRig' | 'weatherly' | 'barque' | 'steam' | 'form' | 'turrets' | 'secondary' | 'pilotF' | 'house' | 'ammo' | 'roll' | 'armour' | 'scatter' | 'era'> & {
+type Draft = Omit<ShipSpec, 'gunHeight' | 'masts' | 'rig' | 'oldRig' | 'castle' | 'tender' | 'weatherly' | 'barque' | 'steam' | 'form' | 'turrets' | 'secondary' | 'pilotF' | 'house' | 'ammo' | 'roll' | 'armour' | 'scatter' | 'era'> & {
   /** Leave out for a ship with no masts at all. */
   mastHeight?: number;
   rig?: ShipSpec['rig'];
   oldRig?: boolean;
+  castle?: number;
+  tender?: number;
   weatherly?: number;
   era?: Era;
   barque?: boolean;
@@ -167,9 +173,9 @@ function ship({ mastHeight, ...d }: Draft): ShipSpec {
   const guns = d.decks.reduce((n, k) => n + k.guns, 0);
   const gunHeight = d.decks.reduce((n, k) => n + k.guns * k.y, 0) / guns;
   return {
-    rig: 'square', oldRig: false, weatherly: 0, barque: false, steam: null, armour: 0, scatter: 1,
+    rig: 'square', oldRig: false, castle: 0, tender: 1, weatherly: 0, barque: false, steam: null, armour: 0, scatter: 1,
     form: 'timber', turrets: [], secondary: [], pilotF: 0, house: null, ammo: ['round', 'chain', 'grape'], roll: 1,
-    era: d.year < 1800 ? 1 : 2,
+    era: d.year < 1700 ? 0 : d.year < 1800 ? 1 : 2,
     ...d,
     gunHeight,
     // Steamers leave room amidships for the engines and funnel.
@@ -184,6 +190,38 @@ function ship({ mastHeight, ...d }: Draft): ShipSpec {
  * loading and strength are game values that keep their relative order.
  */
 export const SPECS = {
+  /*
+   * The 1600s. Hulls, crews and gun counts follow Nuestra Señora de Atocha, Vasa,
+   * Sovereign of the Seas and De Zeven Provinciën. Calibres are recorded for Vasa and
+   * the Dutchman (here with her later, all 36-pounder lower deck); the galleon's are a
+   * guess, and so are the Sovereign's above her lowest deck. Vasa's six howitzers and
+   * two 1-pounders are left out. The Sovereign's 42-pounders were drakes: short, light
+   * guns that threw a heavy ball without much force or accuracy.
+   */
+  galleon: ship({
+    id: 'galleon', rate: '20-gun Spanish galleon', year: 1620, length: 34, beam: 10, deckHeight: 5,
+    decks: [row(8, 3, 18, 0.28, -0.4), row(2, 5.9, 8, -0.28, -0.4)],
+    crew: 265, maxSpeed: 9, turnRate: 0.155, reload: 42, ignition: 1.1, toughness: 0.8, scatter: 1.25,
+    weatherly: -5, oldRig: true, barque: true, castle: 4.2, mastHeight: 37,
+  }),
+  vasa: ship({
+    id: 'vasa', rate: '56-gun royal ship', year: 1628, length: 47.5, beam: 11.7, deckHeight: 6.4,
+    decks: [row(12, 1.9, 24, 0.32, -0.42), row(12, 4.3, 24, 0.33, -0.42), row(4, 7.3, 3, -0.24, -0.42)],
+    crew: 445, maxSpeed: 9.8, turnRate: 0.135, reload: 58, ignition: 1.1, toughness: 1, scatter: 1.5,
+    weatherly: -4, oldRig: true, barque: true, castle: 4.6, tender: 1.9, mastHeight: 52,
+  }),
+  sovereign: ship({
+    id: 'sovereign', rate: '102-gun royal ship', year: 1637, length: 51, beam: 14.7, deckHeight: 8.4,
+    decks: [row(13, 2.3, 42, 0.33, -0.43), row(13, 4.5, 18, 0.32, -0.42), row(13, 6.7, 9, 0.33, -0.43), row(12, 9.3, 6, 0.1, -0.43)],
+    crew: 800, maxSpeed: 9.2, turnRate: 0.12, reload: 62, ignition: 1.1, toughness: 1.5, scatter: 1.5,
+    weatherly: -4, oldRig: true, barque: true, castle: 3.8, mastHeight: 55,
+  }),
+  sevenprov: ship({
+    id: 'sevenprov', rate: '80-gun Dutch flagship', year: 1665, length: 46, beam: 12.3, deckHeight: 6.4,
+    decks: [row(14, 2.3, 36, 0.33, -0.43), row(7, 4.5, 18, 0.33, 0), row(6, 4.5, 12, -0.06, -0.42), row(13, 7.3, 6, 0.1, -0.43)],
+    crew: 420, maxSpeed: 10.3, turnRate: 0.14, reload: 36, ignition: 1, toughness: 1.45, scatter: 1.05,
+    weatherly: -3, oldRig: true, barque: true, castle: 2.6, mastHeight: 49,
+  }),
   xebec: ship({
     id: 'xebec', rate: '24-gun xebec', year: 1750, length: 37, beam: 8.6, deckHeight: 3.7,
     decks: [row(12, 2.6, 8, 0.27, -0.4)],

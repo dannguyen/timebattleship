@@ -57,6 +57,9 @@ export const TUNING = {
     /** Lowest tier of a multi-decker: lee ports must shut past this heel. */
     lowPortHeight: 2.6,
     portShutHeel: 6.5 * DEG,
+    /** Past this, a tender ship takes the sea in through them before they can be shut. */
+    swampHeel: 13.5 * DEG,
+    swampRate: 0.012,
   },
 
   damage: {
