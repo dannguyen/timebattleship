@@ -51,6 +51,9 @@ class DeckPlan {
     if (s.turret) {
       // One pair of guns, whichever side they serve, turning with the gunhouse.
       const t = s.turret;
+      const reach = L / 2 + t.f;
+      const half = Math.min(s.beam / 2 - 0.6, Math.tan(t.blind) * reach);
+      svg('path', { d: `M${-t.f} 0L${-t.f - half / Math.tan(t.blind)} ${-half}L${-L / 2 + 5} ${-half * 0.7}V${half * 0.7}L${-t.f - half / Math.tan(t.blind)} ${half}Z`, class: 'blind' }, root);
       this.turret = svg('g', {}, root);
       svg('circle', { r: t.radius, class: 'turret' }, this.turret);
       this.guns[1] = [-1.2, 1.2].map((y) => svg('rect', { x: 0.5, y: y - 0.55, width: t.radius + 1.4, height: 1.1, class: 'gun' }, this.turret!));

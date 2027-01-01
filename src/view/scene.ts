@@ -405,7 +405,8 @@ class AimOverlay {
   private edge: THREE.LineLoop;
   private fall: THREE.Mesh;
   private ring: THREE.Mesh;
-  /** All-round field of fire, for a turret. */
+  /** A turret's field of fire: all round, less the blind wedge over the bow. */
+  private blind = 0;
   private circle: THREE.Mesh;
   private rim: THREE.Mesh;
   private mats: THREE.MeshBasicMaterial[] = [];
@@ -444,9 +445,17 @@ class AimOverlay {
     const turret = !!ship.spec.turret;
     this.arc.visible = this.edge.visible = !turret;
     this.circle.visible = this.rim.visible = turret;
+    if (ship.spec.turret && ship.spec.turret.blind !== this.blind) {
+      const b = (this.blind = ship.spec.turret.blind);
+      const [from, sweep] = [Math.PI / 2 + b, Math.PI * 2 - b * 2];
+      this.circle.geometry.dispose();
+      this.rim.geometry.dispose();
+      this.circle.geometry = new THREE.CircleGeometry(1, 72, from, sweep).rotateX(-Math.PI / 2);
+      this.rim.geometry = new THREE.RingGeometry(0.997, 1, 96, 1, from, sweep).rotateX(-Math.PI / 2);
+    }
     for (const o of [this.arc, this.edge, this.circle, this.rim]) {
       o.position.set(ship.x, 1, ship.z);
-      o.rotation.y = -ship.heading + (side < 0 ? Math.PI : 0);
+      o.rotation.y = -ship.heading + (side < 0 && !turret ? Math.PI : 0);
       o.scale.setScalar(maxRange(ammo));
     }
     const range = Math.max(30, sol.landing.range);

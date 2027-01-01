@@ -1,3 +1,5 @@
+import { DEG } from './math';
+
 export interface MastSpec {
   name: string;
   /** Distance forward of midships. */
@@ -42,6 +44,8 @@ export interface TurretSpec {
   turn: number;
   /** The armoured box the ship is steered from. */
   pilotF: number;
+  /** Half-angle either side of the bow where the guns would hit, or deafen, the pilot house. */
+  blind: number;
 }
 
 /** For grouping and paintwork only. A newer ship wins through her guns, shells, aim and engines. */
@@ -209,7 +213,7 @@ export const SPECS = {
     decks: [{ ...row(2, 1.7, 136, 0, 0), shell: true, pivot: true }],
     crew: 49, maxSpeed: 7, turnRate: 0.13, reload: 40, ignition: 0.1, toughness: 1.6, scatter: 0.6, armour: 5,
     steam: { speed: 7, wheelF: 0, wheelR: 0, funnelF: -15 },
-    turret: { f: 0, radius: 3.25, height: 2.75, turn: 0.35, pilotF: 17 },
+    turret: { f: 0, radius: 3.25, height: 2.75, turn: 0.35, pilotF: 17, blind: 30 * DEG },
   }),
 } satisfies Record<string, ShipSpec>;
 

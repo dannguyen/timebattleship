@@ -44,6 +44,9 @@ export const sideOf = (s: Ship, p: { x: number; z: number }): Side => {
 export const offBeam = (s: Ship, side: Side, p: { x: number; z: number }) =>
   wrap(bearing(p.x - s.x, p.z - s.z) - (s.heading + (side * Math.PI) / 2));
 
+/** Would a turret's guns be pointing over her own pilot house? */
+export const masked = (s: Ship, brg: number) => !!s.spec.turret && Math.abs(wrap(brg - s.heading)) < s.spec.turret.blind;
+
 export interface Solution {
   bearing: number;
   elevation: number;
@@ -74,7 +77,7 @@ export function solve(s: Ship, side: Side, aim: { x: number; z: number }, ammo: 
   return {
     bearing: brg,
     elevation,
-    bears: s.spec.turret ? Math.abs(wrap(wantBrg - brg)) < 0.05 : Math.abs(off) <= G.traverse,
+    bears: s.spec.turret ? Math.abs(wrap(wantBrg - brg)) < 0.05 && !masked(s, brg) : Math.abs(off) <= G.traverse,
     landing: { x: s.x + Math.sin(brg) * reach, z: s.z - Math.cos(brg) * reach, range: reach },
     rollError,
   };
@@ -98,7 +101,7 @@ export function serveGuns(s: Ship, dt: number, rng: Rng, onFire: (shots: Shot[],
   for (const side of SIDES) {
     for (const g of s.guns[side]) {
       if (g.fuse === null) continue;
-      if (!g.alive || (g.deck === 0 && portsShut(s, side))) {
+      if (!g.alive || masked(s, s.turret) || (g.deck === 0 && portsShut(s, side))) {
         g.fuse = null;
         continue;
       }

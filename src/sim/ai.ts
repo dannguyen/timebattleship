@@ -204,11 +204,11 @@ function imagine(world: World, me: Ship, foe: Ship, heading: number, turn: Side,
     const close = clamp(1.25 - r / 300, 0, 1);
     const sternOn = back > 2.5 || back < -2.5 ? 1.5 : 0;
     const bowOn = Math.abs(back) < 0.5 ? 0.9 : 0;
-    const bears = !!me.spec.turret || Math.abs(Math.sin(rel)) > 0.86;
+    const bears = me.spec.turret ? Math.abs(rel) > me.spec.turret.blind : Math.abs(Math.sin(rel)) > 0.86;
     const loaded = readyBy(me, rel > 0 ? 1 : -1, t);
     const mine = isLong(prefer) ? clamp(1.25 - r / 700, 0, 1) : close;
     const shot = bears ? mine * loaded * (1 + sternOn + bowOn) : 0;
-    const underFire = foe.spec.turret || Math.abs(Math.sin(back)) > 0.86 ? close * readyBy(foe, back > 0 ? 1 : -1, t) : 0;
+    const underFire = (foe.spec.turret ? Math.abs(back) > foe.spec.turret.blind : Math.abs(Math.sin(back)) > 0.86) ? close * readyBy(foe, back > 0 ? 1 : -1, t) : 0;
     const exposed = Math.abs(rel) > 2.5 ? 1.6 : Math.abs(rel) < 0.5 ? 1 : 0.35;
 
     if (fleeing) {

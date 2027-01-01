@@ -173,6 +173,10 @@ body:not([data-mode='battle']) #hud {
   stroke: var(--wound);
   stroke-width: 0.25;
 }
+.blind {
+  fill: var(--wound);
+  opacity: 0.45;
+}
 .turret {
   fill: #2b3033;
   stroke: #f3ead4;

@@ -1,8 +1,8 @@
 import { createCaptain } from './sim/ai';
 import { FLEET, createBattle, entry, outcome, type Battle, type Outcome } from './sim/battle';
 import { TUNING, type AmmoId } from './sim/config';
-import { sideOf, solve } from './sim/gunnery';
-import { clamp } from './sim/math';
+import { masked, sideOf, solve } from './sim/gunnery';
+import { bearing, clamp } from './sim/math';
 import { loadedFrac, portsShut, pressure, type Ship } from './sim/ship';
 import { ERAS, SPECS, broadsideWeight, type SpecId } from './sim/specs';
 import type { WorldEvent } from './sim/world';
@@ -83,7 +83,7 @@ function fire(rolling: boolean) {
   if (mode !== 'battle' || paused || player.status !== 'fighting') return;
   const side = sideOf(player, player.cmd.aim);
   const name = side > 0 ? 'Starboard' : 'Port';
-  if (!solve(player, side, player.cmd.aim, player.ammo).bears) hud.say(player.spec.turret ? 'Turret’s still swinging round.' : 'Guns won’t bear. Turn her.');
+  if (!solve(player, side, player.cmd.aim, player.ammo).bears) hud.say(masked(player, bearing(player.cmd.aim.x - player.x, player.cmd.aim.z - player.z)) ? 'Pilot house is in the way. Turn her.' : player.spec.turret ? 'Turret’s still swinging round.' : 'Guns won’t bear. Turn her.');
   else if (loadedFrac(player, side) === 0) hud.say(player.spec.turret ? 'Still loading.' : `${name} battery still loading.`);
   else player.cmd.fire = { side, rolling };
 }

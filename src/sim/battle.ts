@@ -97,7 +97,7 @@ export const FLEET: Entry[] = [
   {
     id: 'monitor',
     names: ['Monitor', 'Passaic'],
-    blurb: 'A raft with a gun turret. Aim anywhere, whichever way you steer. Round shot bounces off her iron, but she is slow, and slower to load.',
+    blurb: 'A raft with a gun turret. Aim anywhere but dead ahead, where the pilot house is in the way. Round shot bounces off her iron, but she is slow, and slower to load.',
     stubbornness: 1.3,
     ai: { aimError: 0.045, reaction: 0.5, preferRange: 130 },
   },

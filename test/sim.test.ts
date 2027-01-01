@@ -317,7 +317,7 @@ describe('the fleet', () => {
 
   it('swings a turret to any bearing, and fires only once it is there', () => {
     const s = make('monitor', 0);
-    for (const at of [0, 90, 180, -90]) {
+    for (const at of [40, 90, 180, -90]) {
       const aim = { x: s.x + Math.sin(at * DEG) * 200, z: s.z - Math.cos(at * DEG) * 200 };
       s.cmd.aim = aim;
       for (let i = 0; i < 60 * 10; i++) workShip(s, 1 / 60);
@@ -326,6 +326,14 @@ describe('the fleet', () => {
     const ahead = { x: s.x, z: s.z - 200 };
     expect(solve(s, 1, { x: s.x + 200, z: s.z }, 'round').bears).toBe(false);
     expect(solve(s, 1, ahead, 'round').bears).toBe(false);
+  });
+  it('will not fire over her own pilot house', () => {
+    const s = make('monitor', 0);
+    s.cmd.aim = { x: 0, z: -200 };
+    for (let i = 0; i < 600; i++) workShip(s, 1 / 60);
+    expect(solve(s, 1, s.cmd.aim, 'round').bears).toBe(false);
+    s.heading = 45 * DEG; // turn her, and the same target is clear
+    expect(solve(s, -1, s.cmd.aim, 'round').bears).toBe(true);
   });
   it('shrugs off round shot, but not an eleven-inch gun close to', () => {
     const batter = (weight: number) => {
