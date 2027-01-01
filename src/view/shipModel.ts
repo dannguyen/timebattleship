@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { PLUNGE } from '../sim/death';
 import { clamp, wrap } from '../sim/math';
 import { sideOf } from '../sim/gunnery';
 import { portsShut, type Ship, type Side, type Wind } from '../sim/ship';
@@ -354,6 +355,11 @@ interface MastView {
   fallSide: number;
 }
 
+const smooth = (t: number) => {
+  const k = clamp(t, 0, 1);
+  return k * k * (3 - 2 * k);
+};
+
 export class ShipModel {
   readonly root = new THREE.Group();
   private masts: MastView[] = [];
@@ -371,6 +377,10 @@ export class ShipModel {
   private crew!: THREE.InstancedMesh;
   private hands = 0;
   private pennant: THREE.Object3D | null = null;
+  private hull: THREE.Mesh;
+  private small3: THREE.Mesh;
+  /** Once her back is broken: each part, the plane it is cut off at, and how she was before. */
+  private halves: { part: THREE.Group; end: 1 | -1; middle: number; long: number; cut: THREE.Plane; local: THREE.Plane }[] = [];
 
   constructor(
     readonly ship: Ship,
@@ -380,11 +390,13 @@ export class ShipModel {
     const wood = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide });
     const hull = new THREE.Mesh({ raft: buildRaft, steel: buildSteel, timber: buildHull }[spec.form](spec, liv), wood);
     hull.castShadow = hull.receiveShadow = true;
+    this.hull = hull;
     this.root.add(hull);
     this.root.rotation.order = 'YXZ';
     const { solid, lines } = hullDetail(spec, liv);
     const small = new THREE.Mesh(solid, wood);
     small.receiveShadow = true;
+    this.small3 = small;
     const ropes = new THREE.LineSegments(lines, new THREE.LineBasicMaterial({ color: spec.form === 'steel' ? 0xb9c0c2 : 0x1b1612, transparent: true, opacity: 0.6 }));
     const spots = crewSpots(spec);
     this.hands = spots.length;
@@ -437,6 +449,7 @@ export class ShipModel {
   }
 
   setFine(on: boolean) {
+    if (this.halves.length) return;
     for (const g of this.fine) g.visible = on;
   }
 
@@ -699,6 +712,8 @@ export class ShipModel {
     const spec = s.spec;
     this.t += dt;
     this.root.visible = s.status !== 'sunk';
+    const d = s.death;
+    if (d?.split != null && !this.halves.length) this.breakUp(d.split);
 
     // Ride the swell: sample under bow, stern and both beams.
     const sin = Math.sin(s.heading);
@@ -706,10 +721,20 @@ export class ShipModel {
     const q = spec.length * 0.35;
     const bow = ocean.height(s.x + sin * q, s.z - cos * q);
     const stern = ocean.height(s.x - sin * q, s.z + cos * q);
-    const down = s.status === 'sinking' ? Math.pow(s.sinkTime / 22, 1.7) : 0;
-    this.root.position.set(s.x, (bow + stern) / 2 - s.flood * 1.7 - down * ((spec.masts[1]?.height ?? 8) + 4) * 0.8, s.z);
-    const list = (s.flood * 0.08 + down * 0.5) * (s.id % 2 ? 1 : -1);
-    this.root.rotation.set(Math.atan2(bow - stern, q * 2) * 0.9 - down * 0.45, -s.heading, -(s.heel + s.roll + list));
+    // She settles slowly, groaning from side to side, then goes all at once.
+    const p = d?.progress ?? 0;
+    const settle = d ? smooth(p / PLUNGE) : 0;
+    const plunge = d ? clamp((p - PLUNGE) / (1 - PLUNGE), 0, 1) ** 2 : 0;
+    const whole = !this.halves.length;
+    const lurch = settle * (1 - plunge) * (0.02 * Math.sin(this.t * 0.55) + 0.012 * Math.sin(this.t * 1.3));
+    const trim = d && whole ? -d.trim * (0.085 * settle + 0.85 * plunge) : 0;
+    // Hit all down one side, she rolls right over.
+    const list = d ? d.list * (0.3 * settle + (whole ? 1.3 * (1 - 0.6 * Math.abs(d.trim)) : 0.15) * plunge) + lurch : s.flood * 0.08 * (s.id % 2 ? 1 : -1);
+    const tall = Math.max(spec.form === 'steel' ? 44 : 6, ...spec.masts.filter((_, i) => s.masts[i].standing).map((m) => m.height));
+    const depth = settle * spec.deckHeight * 0.62 + (whole ? plunge * ((spec.length / 2) * Math.abs(Math.sin(trim)) + tall * Math.abs(Math.cos(trim) * Math.cos(list)) + 5) : 0);
+    this.root.position.set(s.x, (bow + stern) / 2 - s.flood * 1.7 - depth, s.z);
+    this.root.rotation.set(Math.atan2(bow - stern, q * 2) * 0.9 * (1 - plunge) + trim, -s.heading, -((s.heel + s.roll) * (1 - settle * 0.7) + list));
+    for (const h of this.halves) this.poseHalf(h, p);
 
     // Yards swing to split the angle between wind and keel, as far as the shrouds allow.
     const to = wrap(wind.from + Math.PI - s.heading);
@@ -737,7 +762,7 @@ export class ShipModel {
     });
 
     // The deck empties as men fall.
-    this.crew.count = Math.ceil((this.hands * s.crew) / spec.crew);
+    this.crew.count = s.blownUp ? 0 : Math.ceil(((this.hands * s.crew) / spec.crew) * clamp(1.1 - p * 1.9, 0, 1));
     if (this.pennant) this.pennant.rotation.y = -(to - Math.PI / 2) + Math.sin(this.t * 3) * 0.12;
 
     for (const w of this.wheels) {
@@ -767,6 +792,71 @@ export class ShipModel {
     });
     if (!this.plain) for (const side of [-1, 1] as const) this.drawGuns(side, dt);
     if (!this.plain) this.drawFlag(dt, to);
+  }
+
+  /** Her back is broken. Each part keeps what stands on it, and the hull is drawn twice, cut at the break. */
+  private breakUp(split: number) {
+    const spec = this.ship.spec;
+    const L = spec.length;
+    for (const end of [1, -1] as const) {
+      const middle = (split + (end * L) / 2) / 2;
+      const part = new THREE.Group();
+      part.position.z = -middle;
+      const cut = new THREE.Plane();
+      const mat = (this.hull.material as THREE.MeshStandardMaterial).clone();
+      mat.clippingPlanes = [cut];
+      mat.clipShadows = true;
+      for (const from of [this.hull, this.small3]) {
+        const m = new THREE.Mesh(from.geometry, mat);
+        m.position.z = middle;
+        m.castShadow = from.castShadow;
+        m.receiveShadow = true;
+        part.add(m);
+      }
+      // The torn end: charred decks and frames sticking out at all lengths.
+      const torn: THREE.BufferGeometry[] = [];
+      const hw = halfWidth(spec, split) * 0.9;
+      const steel = spec.form === 'steel';
+      for (let y = -1.5; y < spec.deckHeight; y += steel ? 2.2 : 1.5) torn.push(box(hw * 1.9, 0.3, 3, 0, y, 0, steel ? '#2b2422' : '#2a1c12'));
+      for (let i = 0; i < 34; i++) {
+        const out = 0.6 + Math.random() * (steel ? 4.5 : 3);
+        torn.push(box(steel ? 0.5 : 0.3, 0.2 + Math.random() * (steel ? 1.8 : 0.7), out * 2, (Math.random() * 2 - 1) * hw, -1 + Math.random() * (spec.deckHeight + 1), 0, ['#1a1411', '#3b2a1c', steel ? '#4a4f52' : '#8a6238'][i % 3]));
+      }
+      const wreck = new THREE.Mesh(mergeGeometries(torn), this.hull.material);
+      wreck.position.z = middle - split;
+      wreck.castShadow = true;
+      part.add(wreck);
+      const on = (f: number) => (f - split) * end > 0;
+      spec.turrets.forEach((t, i) => on(t.f) && this.carry(part, this.gunhouses[i].root, middle));
+      spec.secondary.forEach((m, i) => on(m.f) && this.carry(part, this.small[i], middle));
+      this.root.add(part);
+      // Keep what lies on this part's side of the break.
+      const local = new THREE.Plane(new THREE.Vector3(0, 0, -end), end * (middle - split));
+      this.halves.push({ part, end, middle, long: L / 2 - end * split, cut, local });
+    }
+    this.hull.visible = this.small3.visible = false;
+    for (const g of this.fine) g.visible = false;
+    for (const side of [-1, 1] as const) this.barrels[side].visible = false;
+    for (const w of this.wheels) w.wheel.visible = w.cover.visible = false;
+  }
+
+  private carry(part: THREE.Group, thing: THREE.Object3D, middle: number) {
+    part.add(thing);
+    thing.position.z += middle;
+  }
+
+  /** The broken ends go down first, lifting bow and stern out of the water before each slides under. */
+  private poseHalf(h: ShipModel['halves'][number], p: number) {
+    // The end she was hit worst in goes first.
+    const d = this.ship.death!;
+    const q = clamp(p * (h.end * d.trim > 0 ? 1.15 : 1), 0, 1);
+    const settle = smooth(q / PLUNGE);
+    const plunge = clamp((q - PLUNGE) / (1 - PLUNGE), 0, 1) ** 2;
+    const tilt = 0.2 * settle + 0.95 * plunge;
+    h.part.rotation.set(h.end * tilt, 0, h.end * 0.12 * settle + d.list * 0.5 * plunge);
+    h.part.position.set(0, -plunge * (h.long * 0.5 * Math.sin(tilt) + (this.ship.spec.form === 'steel' ? 34 : 9) + 3), -h.middle - h.end * settle * this.ship.spec.length * 0.06);
+    h.part.updateWorldMatrix(true, false);
+    h.cut.copy(h.local).applyMatrix4(h.part.matrixWorld);
   }
 
   private fall(m: MastView, dt: number, to: number) {
@@ -819,7 +909,9 @@ export class ShipModel {
     }
     p.needsUpdate = true;
     this.flag.geometry.computeVertexNormals();
-    if (this.ship.status !== 'fighting') {
+    // Lost ships go down with their colours flying, unless they struck first.
+    if (this.ship.blownUp) this.flag.visible = false;
+    if (this.ship.status === 'struck') {
       this.flag.position.y = Math.max(this.ship.spec.deckHeight, this.flag.position.y - dt * 2.2);
       if (this.flag.position.y <= this.ship.spec.deckHeight + 0.5) this.flag.visible = false;
     }

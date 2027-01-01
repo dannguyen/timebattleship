@@ -5,6 +5,8 @@ import { clamp, forward, starboard } from '../sim/math';
 import { longArm, maxRange, type Ship, type Side } from '../sim/ship';
 import type { Era } from '../sim/specs';
 import type { World, WorldEvent } from '../sim/world';
+import { PLUNGE } from '../sim/death';
+import { Lifeboats } from './lifeboats';
 import { Debris } from './debris';
 import { Ocean } from './ocean';
 import { Particles } from './particles';
@@ -54,11 +56,12 @@ export class Scene {
   private sun = new THREE.DirectionalLight(0xffe2b8, 3.1);
   private ocean = new Ocean();
   private models = new Map<number, ShipModel>();
-  private smoke = new Particles({ capacity: 5000, ragged: 0.8, order: 5 });
-  private foam = new Particles({ capacity: 4500, ragged: 1.1, order: 1, flat: true });
-  private spray = new Particles({ capacity: 2500, ragged: 0.5, order: 4 });
-  private flash = new Particles({ capacity: 900, ragged: 0.4, order: 6, additive: true });
-  private debris = new Debris(matchMedia('(pointer: coarse)').matches ? 700 : 1800);
+  private smoke = new Particles({ capacity: 9000, ragged: 0.8, order: 5 });
+  private foam = new Particles({ capacity: 7000, ragged: 1.1, order: 1, flat: true });
+  private spray = new Particles({ capacity: 5000, ragged: 0.5, order: 4 });
+  private flash = new Particles({ capacity: 3000, ragged: 0.4, order: 6, additive: true });
+  private debris = new Debris(matchMedia('(pointer: coarse)').matches ? 700 : 6000);
+  private boats = new Lifeboats();
   private shots: THREE.InstancedMesh;
   private aim = new AimOverlay();
   private focus = new THREE.Vector3();
@@ -80,6 +83,8 @@ export class Scene {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
+    // Broken hulls are cut in two with these.
+    this.renderer.localClippingEnabled = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
     this.scene.background = new THREE.Color(0x12343d);
@@ -95,7 +100,7 @@ export class Scene {
     const ball = new THREE.SphereGeometry(0.55, 8, 6).scale(1, 1, 2.6);
     this.shots = new THREE.InstancedMesh(ball, new THREE.MeshBasicMaterial({ color: 0x0b0b0d }), MAX_SHOTS);
     this.shots.frustumCulled = false;
-    this.scene.add(this.ocean.mesh, this.shots, this.debris.mesh, this.foam.mesh, this.spray.mesh, this.smoke.mesh, this.flash.mesh, this.aim.group);
+    this.scene.add(this.ocean.mesh, this.shots, this.debris.mesh, this.boats.group, this.foam.mesh, this.spray.mesh, this.smoke.mesh, this.flash.mesh, this.aim.group);
     this.lead = new THREE.Mesh(
       new THREE.RingGeometry(0.72, 1, 4, 1).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: 0xe3a53c, transparent: true, opacity: 0.95, depthTest: false, side: THREE.DoubleSide }),
@@ -121,6 +126,7 @@ export class Scene {
     this.models.clear();
     for (const p of [this.smoke, this.foam, this.spray, this.flash]) p.clear();
     this.debris.clear();
+    this.boats.clear();
     this.ocean.reset();
     // A fleet action shares the same smoke budget.
     this.puffs = clamp(13 - world.ships.length, world.ships.length > 25 ? 3 : 5, 11);
@@ -209,6 +215,24 @@ export class Scene {
       } else if (e.type === 'airburst') {
         this.shower(e.x, e.y, e.z);
         this.sound.hit(this.earshot(e.x, e.z));
+      } else if (e.type === 'burst') {
+        this.blast(e.x, e.y, e.z, e.size);
+        if (!e.ship.spec.armour) {
+          const a = Math.random() * Math.PI * 2;
+          this.debris.shatter({ x: e.x, y: e.y, z: e.z, dx: Math.cos(a), dz: Math.sin(a), count: Math.ceil(16 * e.size), long: 6, speed: 15, last: 2, paint: this.paintOf(e.ship) });
+        }
+        this.sound.explosion(this.earshot(e.x, e.z) * 0.4);
+      } else if (e.type === 'plunge') {
+        this.sound.timber(this.earshot(e.ship.x, e.ship.z));
+      } else if (e.type === 'sunk') {
+        // The sea closes over her, and things keep coming up.
+        const L = e.ship.spec.length;
+        for (let i = 0; i < 5; i++) this.splash(e.ship.x + (Math.random() - 0.5) * L * 0.5, e.ship.z + (Math.random() - 0.5) * L * 0.5, 2.5);
+        if (!e.ship.spec.armour)
+          for (let i = 0; i < 6; i++) {
+            const a = Math.random() * Math.PI * 2;
+            this.debris.shatter({ x: e.ship.x + Math.cos(a) * L * 0.2, y: 1, z: e.ship.z + Math.sin(a) * L * 0.2, dx: Math.cos(a), dz: Math.sin(a), count: 14, long: 9, speed: 5, last: 6, paint: this.paintOf(e.ship) });
+          }
       } else if (e.type === 'explode') {
         for (let i = 0; i < 7; i++) {
           const q = (i / 6 - 0.5) * e.ship.spec.length * 0.8;
@@ -217,7 +241,7 @@ export class Scene {
           if (!e.ship.spec.armour)
             this.debris.shatter({
               x: e.ship.x + f.x * q, y: 5, z: e.ship.z + f.z * q, dx: Math.cos(a), dz: Math.sin(a),
-              count: this.handheld ? 22 : 45, long: 13, speed: 36, paint: this.paintOf(e.ship),
+              count: this.handheld ? 22 : 45, long: 13, speed: 36, last: 4, paint: this.paintOf(e.ship),
             });
           this.blast(e.ship.x + f.x * q, 6 + Math.random() * 8, e.ship.z + f.z * q, 4);
         }
@@ -441,8 +465,10 @@ export class Scene {
             alpha: 0.34 * (0.3 + 0.7 * s.engine), color: [g, g, g * 1.05], fadeIn: 0.04,
           });
       }
-      if (s.fire > 0.03)
-        for (let i = 0; i < 1 + s.fire * 7; i++) {
+      // The sea puts the flames out as it comes over the deck.
+      const dry = s.death ? clamp((0.78 - s.death.progress) / 0.16, 0, 1) : 1;
+      if (s.fire > 0.03 && dry > 0)
+        for (let i = 0; i < (1 + s.fire * 7) * dry; i++) {
           const q = (r() * 1.5 - 0.8) * L * Math.min(1, 0.35 + s.fire);
           const w = (r() - 0.5) * B * 1.4;
           const [x, z] = [s.x + f.x * q + o.x * w, s.z + f.z * q + o.z * w];
@@ -452,12 +478,34 @@ export class Scene {
             this.smoke.add({ x, y: s.spec.deckHeight + 3, z, vy: 7, drag: 0.35, windage: 0.85, life: 5 + r() * 3, size: 1.6, grow: 8, alpha: 0.4, color: [g, g * 0.95, g * 0.9], fadeIn: 0.12 });
         }
       // Fallen masts and sinking hulls churn the water.
-      if (s.status === 'sinking')
-        for (let i = 0; i < 4; i++) {
+      if (s.death) {
+        const p = s.death.progress;
+        const going = clamp((p - PLUNGE) / (1 - PLUNGE), 0, 1);
+        for (let i = 0; i < 1 + p * 3 + going * 3; i++) {
           const q = (r() * 2 - 1) * L;
-          const w = (r() * 2 - 1) * B * 1.5;
-          foam(s.x + f.x * q + o.x * w, s.z + f.z * q + o.z * w, 0, 0, 1, 5, 1.5, 5);
+          const w = (r() * 2 - 1) * B * (1.3 + going);
+          foam(s.x + f.x * q + o.x * w, s.z + f.z * q + o.z * w, 0, 0, 0.4 + p * 0.3, 5, 1.5, 3 + going * 2);
         }
+        // Air forced out of her as she goes, in spouts.
+        if (going > 0.02 && r() < 0.16) {
+          const q = (r() * 2 - 1) * L * 0.8;
+          const w = (r() * 2 - 1) * B;
+          const [x, z] = [s.x + f.x * q + o.x * w, s.z + f.z * q + o.z * w];
+          this.splash(x, z, 0.6 + r());
+        }
+        // Water reaching the fires goes up as steam.
+        if (s.fire > 0.05 && p > 0.4)
+          for (let i = 0; i < 2; i++) {
+            const q = (r() * 2 - 1) * L * 0.8;
+            this.smoke.add({ x: s.x + f.x * q, y: 2, z: s.z + f.z * q, vy: 9 + r() * 5, drag: 0.5, windage: 0.85, life: 3 + r() * 3, size: 2.5, grow: 7, alpha: 0.4, color: [0.86, 0.88, 0.88], fadeIn: 0.1 });
+          }
+        // A tall black column over a burning wreck.
+        if (s.fire > 0.3 && dry > 0) {
+          const q = (r() - 0.5) * L;
+          const g = 0.04 + r() * 0.05;
+          this.smoke.add({ x: s.x + f.x * q, y: s.spec.deckHeight + 5, z: s.z + f.z * q, vx: (r() - 0.5) * 3, vy: 13 + r() * 6, vz: (r() - 0.5) * 3, drag: 0.22, windage: 0.6, life: 9 + r() * 5, size: 3.5, grow: 15, alpha: 0.55, color: [g, g, g], fadeIn: 0.08 });
+        }
+      }
       // Wrecked mounts and a shot-up bridge smoulder.
       if (s.spec.secondary.length && r() < 0.5) {
         const wrecks = s.spec.secondary.filter((_, i) => s.secondary[i].hp <= 0).map((m) => ({ f: m.f, s: m.s, y: m.y }));
@@ -556,6 +604,7 @@ export class Scene {
     this.lead.scale.setScalar(this.spot ? 9 : Math.max(7, this.zoomNow * 0.009));
     for (const o of [this.laid, this.proposal]) o.scale.setScalar(this.spot ? 20 : Math.max(9, this.zoomNow * 0.02));
     if (simDt > 0) this.wakes(world, simDt);
+    this.boats.update(simDt, world.ships, (x, z) => this.ocean.height(x, z));
     const wx = -Math.sin(world.wind.from) * 7 * world.wind.strength;
     const wz = Math.cos(world.wind.from) * 7 * world.wind.strength;
     for (const p of [this.smoke, this.foam, this.spray, this.flash]) p.update(simDt, wx, wz);

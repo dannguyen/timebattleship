@@ -1,8 +1,9 @@
 import { TUNING } from './config';
 import { friendInTheWay } from './ai';
+import { PLUNGE, awash, beginDeath, shatterHull, wound, type Death } from './death';
 import { dropMast, showerShip, strikeShip, type HitResult } from './damage';
 import { orderFire, serveGuns, serveSecondary, type Shot } from './gunnery';
-import { Rng, forward, starboard, wrap } from './math';
+import { Rng, clamp, forward, starboard, wrap } from './math';
 import { pressure, sailShip, workShip, type Ship, type Side, type Wind } from './ship';
 import { halfWidth } from './specs';
 
@@ -18,7 +19,11 @@ export type WorldEvent =
   | { type: 'explode'; ship: Ship }
   | { type: 'collide'; a: Ship; b: Ship; x: number; z: number; force: number }
   | { type: 'struck'; ship: Ship }
-  | { type: 'sinking'; ship: Ship }
+  | { type: 'sinking'; ship: Ship; cause: Death['cause'] }
+  /** Something aboard a dying ship goes up. */
+  | { type: 'burst'; ship: Ship; x: number; y: number; z: number; size: number }
+  /** She has stopped settling and is going. */
+  | { type: 'plunge'; ship: Ship }
   | { type: 'sunk'; ship: Ship };
 
 const mass = (s: Ship) => s.spec.length * s.spec.beam ** 2;
@@ -88,7 +93,11 @@ export class World {
       if (ship.status === 'fighting') this.controllers.get(ship.id)?.(this, ship, dt);
       sailShip(ship, this.wind, dt);
       workShip(ship, dt);
-      if (ship.fire >= 1 && !ship.blownUp && ship.status !== 'sinking') this.blowUp(ship);
+      // A great shell sets the magazine off there and then. An ordinary fire has to eat its way down to it.
+      if (ship.fire >= 1 && ship.status !== 'sinking') {
+        this.lose(ship, 'fire');
+        if (ship.overkill > 0.15) this.blowUp(ship);
+      }
       if (ship.status === 'fighting') this.fight(ship, dt);
       this.checkFate(ship, dt);
     }
@@ -105,11 +114,7 @@ export class World {
       orderFire(ship, ship.cmd.fire.side, ship.cmd.fire.rolling, this.rng);
       ship.cmd.fire = null;
     }
-    serveGuns(ship, dt, this.rng, (shots, gun, side, bearing) => {
-      this.shots.push(...shots);
-      const { x, y, z } = shots[0];
-      this.events.push({ type: 'gun', ship, side, x, y, z, bearing, gun: ship.guns[side].indexOf(gun), weight: gun.shot });
-    });
+    this.letOff(ship, dt);
     if (!ship.secondary.length) return;
     serveSecondary(ship, this.enemiesOf(ship), (at) => !friendInTheWay(this, ship, at), dt, this.rng, (shots, bearing) => {
       this.shots.push(...shots);
@@ -117,11 +122,61 @@ export class World {
     });
   }
 
+  private letOff(ship: Ship, dt: number) {
+    serveGuns(ship, dt, this.rng, (shots, gun, side, bearing) => {
+      this.shots.push(...shots);
+      const { x, y, z } = shots[0];
+      this.events.push({ type: 'gun', ship, side, x, y, z, bearing, gun: ship.guns[side].indexOf(gun), weight: gun.shot });
+    });
+  }
+
+  private lose(ship: Ship, cause: Death['cause']) {
+    ship.status = 'sinking';
+    ship.death = beginDeath(ship, cause, this.rng);
+    for (const side of [-1, 1] as const) for (const g of ship.guns[side]) g.fuse = null;
+    this.events.push({ type: 'sinking', ship, cause });
+  }
+
+  /** The long business of dying: fires spread, guns cook off, masts go, and at last so does she. */
+  private die(ship: Ship, d: Death, dt: number) {
+    const { rng } = this;
+    const before = d.progress;
+    d.age += dt;
+    d.progress += d.rate * dt;
+    ship.flood = Math.min(1, ship.flood + dt * d.rate * 2);
+    // Fire runs through her until the sea puts it out.
+    if (ship.fire > 0) ship.fire = clamp(ship.fire + (d.progress < 0.55 ? 0.012 : -d.rate * 3) * dt, 0, 1);
+    this.letOff(ship, dt);
+    if (d.magazineAt !== null && d.age >= d.magazineAt) this.blowUp(ship);
+    d.next -= dt;
+    if (d.next <= 0 && d.progress < PLUNGE + 0.1) {
+      d.next = rng.range(2.5, 8) / (0.6 + ship.fire * 1.4);
+      const fwd = forward(ship.heading);
+      const stb = starboard(ship.heading);
+      const f = rng.range(-0.38, 0.38) * ship.spec.length;
+      const s = rng.range(-0.35, 0.35) * ship.spec.beam;
+      if (ship.fire > 0.15) {
+        this.events.push({ type: 'burst', ship, x: ship.x + fwd.x * f + stb.x * s, y: ship.spec.deckHeight + 1, z: ship.z + fwd.z * f + stb.z * s, size: rng.range(0.7, 1.8) * Math.sqrt(ship.spec.length / 50) });
+        ship.crew -= Math.min(ship.crew, Math.round(ship.crew * rng.range(0, 0.05)));
+        // Guns left loaded go off as the flames reach them.
+        const side = rng.chance(0.5) ? 1 : -1;
+        const loaded = ship.guns[side].filter((g) => g.alive && g.timer <= 0 && g.fuse === null);
+        for (let i = 0; i < 3 && loaded.length; i++) loaded[Math.floor(rng.range(0, loaded.length))].fuse = rng.range(0, 1.5);
+      }
+      const standing = ship.masts.flatMap((m, i) => (m.standing ? [i] : []));
+      if (standing.length && d.progress > 0.2 && rng.chance(0.3 + ship.fire * 0.4)) this.events.push({ type: 'mast', ship, index: dropMast(ship, standing[Math.floor(rng.range(0, standing.length))]) });
+    }
+    if (before < PLUNGE && d.progress >= PLUNGE) this.events.push({ type: 'plunge', ship });
+    if (d.progress >= 1) {
+      ship.status = 'sunk';
+      this.events.push({ type: 'sunk', ship });
+    }
+  }
+
   /** The fire has reached the magazine. */
   private blowUp(ship: Ship) {
     ship.blownUp = true;
-    ship.status = 'sinking';
-    ship.sinkTime = 7;
+    shatterHull(ship, ship.death!, this.rng);
     ship.crew = Math.round(ship.crew * 0.25);
     ship.hull = 0;
     for (let i = 0; i < ship.masts.length; i++) if (ship.masts[i].standing) this.events.push({ type: 'mast', ship, index: dropMast(ship, i) });
@@ -131,19 +186,12 @@ export class World {
 
   private checkFate(ship: Ship, dt: number) {
     if ((ship.status === 'fighting' || ship.status === 'struck') && ship.flood >= 1) {
-      ship.status = 'sinking';
-      this.events.push({ type: 'sinking', ship });
+      this.lose(ship, 'flood');
     } else if (ship.status === 'fighting' && pressure(ship) >= ship.stubbornness) {
       ship.status = 'struck';
       for (const side of [-1, 1] as const) for (const g of ship.guns[side]) g.fuse = null;
       this.events.push({ type: 'struck', ship });
-    } else if (ship.status === 'sinking') {
-      ship.sinkTime += dt;
-      if (ship.sinkTime > 22) {
-        ship.status = 'sunk';
-        this.events.push({ type: 'sunk', ship });
-      }
-    }
+    } else if (ship.death && ship.status === 'sinking') this.die(ship, ship.death, dt);
   }
 
   private flyShots(dt: number) {
@@ -165,10 +213,14 @@ export class World {
         continue;
       }
       for (const ship of this.ships) {
-        if (ship.id === shot.owner || ship.status === 'sunk') continue;
+        if (ship.id === shot.owner || awash(ship)) continue;
         const cool = ship.fire < 0.25;
         const result = strikeShip(ship, shot, dt, this.rng);
         if (!result) continue;
+        const weight = shot.weight * (result.exploded ? 2 : 1);
+        if (result.kind !== 'rig' && result.kind !== 'armour') wound(ship, shot.x, shot.z, weight);
+        // Firing into a wreck finishes her sooner.
+        if (ship.death) ship.death.rate *= 1 + Math.min(0.5, (weight / 1500) * (57 / ship.spec.length));
         if (cool && ship.fire >= 0.25) this.events.push({ type: 'ablaze', ship });
         if (result.wheelLost) this.events.push({ type: 'wheel', ship });
         this.events.push({ type: 'hit', ship, by: shot.owner, weight: shot.weight, x: shot.x, y: shot.y, z: shot.z, result });
@@ -193,7 +245,7 @@ export class World {
       for (let j = i + 1; j < this.ships.length; j++) {
         const a = this.ships[i];
         const b = this.ships[j];
-        if (a.status === 'sunk' || b.status === 'sunk') continue;
+        if (awash(a) || awash(b)) continue;
         if (Math.hypot(a.x - b.x, a.z - b.z) > (a.spec.length + b.spec.length) / 2) continue;
         let worst = { depth: 0, nx: 0, nz: 0, fa: 0, fb: 0 };
         const fa = forward(a.heading);

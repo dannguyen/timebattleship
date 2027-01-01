@@ -303,16 +303,59 @@ describe('the fleet', () => {
     expect(burn(true).crew).toBeLessThan(burn(false).crew);
   });
   it('puts out a small fire, but a big one reaches the magazine', () => {
-    const [small, big] = [0.2, 0.75].map((fire) => {
-      const s = make('frigate', 120 * DEG);
+    const burn = (fire: number, seed: number) => {
+      const world = new World(seed);
+      const s = createShip(1, 0, 'x', SPECS.frigate, { x: 0, z: 0, heading: 2 }, world.rng);
       s.stubbornness = 99;
       s.fire = fire;
-      sail(s, 45, north);
+      world.add(s);
+      for (let i = 0; i < 60 * 45; i++) world.step();
       return s;
-    });
+    };
+    const small = burn(0.2, 1);
     expect(small.fire).toBe(0);
     expect(small.status).toBe('fighting');
-    expect(big.blownUp).toBe(true);
+    const big = [1, 2, 3, 4, 5, 6].map((seed) => burn(0.9, seed));
+    expect(big.every((s) => s.status === 'sinking')).toBe(true);
+    expect(big.some((s) => s.blownUp)).toBe(true);
+  });
+  it('takes longer to go the less it took to kill her, by the end she was holed in', () => {
+    const lost = (own: 'frigate' | 'victory' | 'yamato', how: 'leak' | 'wrecked' | 'magazine', fore = 0, seed = 1) => {
+      const world = new World(seed);
+      const s = createShip(1, 0, 'x', SPECS[own], { x: 0, z: 0, heading: 0 }, world.rng);
+      world.add(s);
+      s.stubbornness = 99;
+      if (how === 'magazine') {
+        s.fire = 1;
+        s.overkill = 2;
+      } else {
+        s.flood = 1;
+        s.hull = how === 'leak' ? 0.8 : 0.05;
+        s.leak = how === 'leak' ? 0.002 : 0.02;
+      }
+      s.wounds = { fore: fore * 100, stb: 0, total: 100 };
+      let t = 0;
+      while (s.status !== 'sunk' && t < 400) {
+        world.step();
+        t += TUNING.dt;
+        world.events = [];
+      }
+      return { t, trim: s.death!.trim, split: s.death!.split };
+    };
+    const seeds = [1, 2, 3, 4, 5, 6];
+    const mean = (own: 'frigate' | 'victory' | 'yamato', how: 'leak' | 'wrecked' | 'magazine') => seeds.reduce((n, k) => n + lost(own, how, 0, k).t, 0) / seeds.length;
+    const table = (['frigate', 'victory', 'yamato'] as const).map((own) => ({ own, leak: mean(own, 'leak'), wrecked: mean(own, 'wrecked'), magazine: mean(own, 'magazine') }));
+    if (import.meta.env.VERBOSE) console.log('deaths', JSON.stringify(table));
+    for (const r of table) {
+      expect(r.leak).toBeGreaterThan(r.wrecked * 1.3);
+      expect(r.magazine).toBeGreaterThan(30);
+      expect(r.leak).toBeLessThan(260);
+    }
+    for (const k of seeds) {
+      expect(lost('frigate', 'wrecked', 0.8, k).trim).toBeGreaterThan(0.5);
+      expect(lost('frigate', 'wrecked', -0.8, k).trim).toBeLessThan(-0.5);
+    }
+    expect(seeds.some((k) => lost('victory', 'magazine', 0, k).split !== null)).toBe(true);
   });
 
   it('swings a turret to any bearing, and fires only once it is there', () => {

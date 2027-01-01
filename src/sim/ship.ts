@@ -1,3 +1,4 @@
+import type { Death } from './death';
 import { AMMO, TUNING, type AmmoId } from './config';
 import { DEG, approach, clamp, curve, forward, starboard, wrap, type Rng } from './math';
 import type { ShipSpec } from './specs';
@@ -91,7 +92,12 @@ export interface Ship {
   crew: number;
   /** Resolve at which this crew gives up: bigger = more stubborn. */
   stubbornness: number;
-  sinkTime: number;
+  /** Set once she is lost. */
+  death: Death | null;
+  /** Running sums of where she has been hit, weighted by weight of shot. */
+  wounds: { fore: number; stb: number; total: number };
+  /** How far the worst shell went beyond what it took to fire the magazine. */
+  overkill: number;
 }
 
 export interface Wind {
@@ -156,7 +162,9 @@ export function createShip(
     ammo: spec.ammo[0],
     crew: spec.crew,
     stubbornness: 1,
-    sinkTime: 0,
+    death: null,
+    wounds: { fore: 0, stb: 0, total: 0 },
+    overkill: 0,
   };
 }
 
@@ -321,6 +329,8 @@ export function workShip(s: Ship, dt: number) {
   const loading = 0.3 + 0.7 * hands;
   for (const side of SIDES) for (const g of s.guns[side]) if (g.timer > 0) g.timer -= dt * loading;
 
+  // Nobody is pumping or fighting fires on a lost ship.
+  if (s.status === 'sinking') return;
   const D = TUNING.damage;
   s.leak = Math.max(0, s.leak - D.leakRepair * hands * dt * 10);
   const inflow = s.leak + (s.hull < 0.25 ? (0.25 - s.hull) * D.floodFromHull * 4 : 0);

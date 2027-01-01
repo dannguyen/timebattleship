@@ -23,6 +23,8 @@ export interface Shatter {
   /** Length of the longest pieces, in metres. */
   long: number;
   speed: number;
+  /** How much longer than usual it floats. */
+  last?: number;
   /** Paint on the outside face. The rest is bare timber. */
   paint: string;
 }
@@ -74,7 +76,7 @@ export class Debris {
         spin: (4 + r() * 12) / Math.sqrt(1 + length * 0.4),
         size: new THREE.Vector3(length, plank ? 0.28 : 0.2 + r() * 0.14, plank ? 0.6 + r() * 0.5 : 0.2 + r() * 0.24),
         age: 0,
-        life: 7 + r() * 9,
+        life: (7 + r() * 9) * (s.last ?? 1),
         afloat: false,
       };
       this.mesh.setColorAt(i, plank && r() < 0.6 ? paint : TIMBER[(r() * TIMBER.length) | 0]);

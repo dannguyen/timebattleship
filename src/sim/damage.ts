@@ -209,7 +209,9 @@ function burst(ship: Ship, heft: number, charge: number, density: number, at: { 
   const radius = S.blastRadius * Math.max(1, Math.cbrt((heft * charge) / 7.5));
   res.exploded = true;
   ship.hull = Math.max(0, ship.hull - (D.hullPerHit * S.hull * power) / ship.spec.toughness);
-  ship.fire = Math.min(1, ship.fire + (S.fire * power * rng.range(0.3, 1.5)) / ship.spec.toughness);
+  const flames = ship.fire + (S.fire * power * rng.range(0.3, 1.5)) / ship.spec.toughness;
+  ship.overkill = Math.max(ship.overkill, flames - 1);
+  ship.fire = Math.min(1, flames);
   let men = Math.round(S.casualties * (density / D.casualtiesPerMetre) * Math.pow(heft * charge, 0.4) * rng.range(0.4, 1.6));
   for (const side of SIDES)
     for (const g of ship.guns[side]) {

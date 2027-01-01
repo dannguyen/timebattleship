@@ -40,6 +40,14 @@ const fingers = new Map<number, { x: number; y: number }>();
 /** The standing order to the guns. Laid on a ship, they stay with her; laid on open sea, they keep that bearing and range. */
 type Lay = { on: Ship; x: number; z: number } | { on: null; bearing: number; range: number };
 let laid: Lay | null = null;
+/** When the target in view was last still fighting. */
+let lastAlive = 0;
+/** The player has seen enough of the last ship sinking, and has been told how to say so. */
+let skipped = false;
+let hinted = false;
+addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && hinted) skipped = true;
+});
 /** Touch only: where the finger is dragging the mark, before it lifts and gives the order. */
 let proposed: { x: number; y: number } | null = null;
 
@@ -75,7 +83,8 @@ function startBattle() {
   shutWarned = false;
   dazed = false;
   bounced = { me: 0, foe: 0, told: false };
-  ended = 0;
+  ended = lastAlive = 0;
+  skipped = hinted = false;
   laid = null;
   proposed = null;
   battle.player.cmd.stow = true;
@@ -242,7 +251,9 @@ const nearestTo = (p: { x: number; z: number }, ships: Ship[]) => {
 function updateAim() {
   const { player } = battle;
   const left = fightingEnemies();
-  if (target.status !== 'fighting' && left.length) target = nearestTo(longArm(player.spec) ? target : player, left)!;
+  // Stay to watch her go for a while before turning to the next.
+  if (target.status === 'fighting') lastAlive = battle.world.time;
+  if (target.status !== 'fighting' && left.length && battle.world.time - lastAlive > 8) target = nearestTo(longArm(player.spec) ? target : player, left)!;
   if (laid?.on && laid.on.status !== 'fighting') {
     // She's beaten. Leave the guns pointing where they are until told otherwise.
     const { aim } = player.cmd;
@@ -416,7 +427,7 @@ function report(events: WorldEvent[]) {
     if (e.type === 'explode') mine(e.ship) ? hud.say('The magazine!', 'bad') : hud.say(`${her(e.ship)} magazine has gone up!`, 'good');
     if (e.type === 'collide' && e.force > 2 && (mine(e.a) || mine(e.b))) hud.say('We’ve run aboard each other!', 'bad');
     if (e.type === 'struck') mine(e.ship) ? hud.say('Our colours are down.', 'bad') : hud.say(`${she(e.ship)}${many ? ' has' : '’s'} struck!`, 'good');
-    if (e.type === 'sinking') mine(e.ship) ? hud.say('She’s going down under us!', 'bad') : hud.say(`The ${e.ship.name} is sinking!`, 'good');
+    if (e.type === 'sinking') mine(e.ship) ? hud.say('She’s going down under us!', 'bad') : hud.say(e.cause === 'fire' ? `The ${e.ship.name} is ablaze from end to end. They’re taking to the boats!` : `The ${e.ship.name} is going down!`, 'good');
   }
   if (bounced.me > 2 && !bounced.told) {
     bounced.told = true;
@@ -525,7 +536,16 @@ function frame(now: number) {
   const result = outcome(battle);
   if (result && mode !== 'over') {
     ended += simDt;
-    if (ended > (result === 'parted' ? 0.5 : 6)) {
+    // A dying ship gets her time on stage.
+    const dying = [player, ...battle.enemies].some((s) => s.status === 'sinking');
+    // With a mouse she can be watched to the end; Enter cuts it short.
+    const watch = dying && result !== 'parted' && mode === 'battle' && !skipped;
+    if (watch && ended > 5 && !hinted) {
+      hinted = true;
+      hud.say(matchMedia('(pointer: coarse)').matches ? 'It’s over. Watch her go.' : 'It’s over. Watch her go, or press Enter.', 'good');
+    }
+    if (ended > (result === 'parted' || skipped ? 0.5 : watch ? (matchMedia('(pointer: coarse)').matches ? 18 : 150) : 6)) {
+      skipped = hinted = false;
       ended = 0;
       if (mode === 'menu') showMenu();
       else finish(result);
