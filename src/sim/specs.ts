@@ -88,7 +88,7 @@ export interface TorpedoSpec {
 }
 
 /** For grouping and paintwork only. A newer ship wins through her guns, shells, aim and engines. */
-export const ERAS = { 0: '17th century', 1: '18th century', 2: 'Early 19th century', 3: 'Perry’s Black Ships', 4: 'Ironclads', 5: 'First World War', 6: 'Second World War' } as const;
+export const ERAS = { 0: '17th century', 1: '18th century', 2: 'Early 19th century', 3: 'Steam and shell guns', 4: 'Ironclads', 5: 'First World War', 6: 'Second World War' } as const;
 export type Era = keyof typeof ERAS;
 
 export interface ShipSpec {
@@ -202,7 +202,7 @@ function ship({ mastHeight, ...d }: Draft): ShipSpec {
     ...d,
     gunHeight,
     // Steamers leave room amidships for the engines and funnel.
-    masts: !mastHeight ? [] : d.steam ? masts(d.length, mastHeight, -0.17, -0.36) : masts(d.length, mastHeight),
+    masts: !mastHeight ? [] : d.steam ? masts(d.length, mastHeight, d.steam.wheelR ? -0.17 : -0.15, -0.36) : masts(d.length, mastHeight),
   };
 }
 
@@ -333,6 +333,22 @@ export const SPECS = {
     barque: true, mastHeight: 50, steam: { speed: 10, wheelF: 4.5, wheelR: 5, funnelF: -5 },
   }),
   /*
+   * Hull, crew and speed are the real Napoléon's, her length on the gun deck. The
+   * published list of her guns adds up to only 80 of the 90, so the missing ten are
+   * put with the light shell guns on the upper deck. French 30-pounders threw 32
+   * English pounds.
+   */
+  napoleon: ship({
+    id: 'napoleon', rate: '90-gun steam ship of the line', year: 1850, era: 3, length: 71, beam: 17, deckHeight: 7,
+    decks: [
+      row(16, 2.4, 32, 0.31, -0.38), { ...row(2, 2.4, 59, 0.36, -0.43), shell: true },
+      row(13, 4.9, 32, 0.29, -0.35), { ...row(2, 4.9, 59, 0.345, -0.405), shell: true },
+      { ...row(9, 7.7, 26, -0.08, -0.42), shell: true }, { ...row(3, 7.7, 26, 0.35, 0.24), shell: true },
+    ],
+    crew: 910, maxSpeed: 10.5, turnRate: 0.115, reload: 24, ignition: 0.15, toughness: 2.3, scatter: 0.75,
+    mastHeight: 60, steam: { speed: 12, wheelF: 0, wheelR: 0, funnelF: 2 },
+  }),
+  /*
    * Hull, turret, crew and guns are the real Monitor's. She took about eight minutes
    * to load; here it is scaled like everyone else's. Armour is a game value.
    */
@@ -414,6 +430,9 @@ export type SpecId = keyof typeof SPECS;
 /** Guns aboard, counting centreline pivots once. */
 export const gunCount = (s: ShipSpec) => s.decks.reduce((n, d) => n + d.guns * (d.pivot ? 1 : 2), 0);
 export const firesShell = (s: ShipSpec) => s.decks.some((d) => d.shell);
+
+/** Paddle wheels at her sides, and a bridge across between them. */
+export const paddles = (s: ShipSpec) => s.form === 'timber' && !!s.steam?.wheelR;
 
 /** A steel ship with no armour to speak of. */
 export const thinSkinned = (s: ShipSpec) => s.form === 'steel' && s.armour < 5;

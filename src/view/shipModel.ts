@@ -5,7 +5,7 @@ import { PLUNGE } from '../sim/death';
 import { clamp, wrap } from '../sim/math';
 import { sideOf } from '../sim/gunnery';
 import { portsShut, type Ship, type Side, type Wind } from '../sim/ship';
-import { halfWidth, tierCount, type SecondarySpec, type ShipSpec, type TurretSpec } from '../sim/specs';
+import { halfWidth, tierCount, type SecondarySpec, paddles, type ShipSpec, type TurretSpec } from '../sim/specs';
 import { steelSheer } from './deck';
 import { upperworks } from './warship';
 import { topOf, worksOf } from './works';
@@ -48,7 +48,7 @@ function buildHull(spec: ShipSpec, liv: Livery): THREE.BufferGeometry {
     bands.push([y, deck.y - 1, low ? 0.93 : 1, 1, low ? liv.wale : liv.hull]);
     y = deck.y + 0.85;
     // The paddle frigates were black from rail to waterline.
-    bands.push([deck.y - 1, y, 1, 1, spec.steam ? liv.hull : liv.stripe]);
+    bands.push([deck.y - 1, y, 1, 1, paddles(spec) ? liv.hull : liv.stripe]);
   }
   bands.push([y, d + 0.35, 1, 0.94, spec.castle ? liv.trim : liv.hull], [d + 0.35, d + BULWARK - 0.14, 0.94, 0.92, liv.trim]);
   const stations: number[] = [];
@@ -137,10 +137,10 @@ function buildHull(spec: ShipSpec, liv: Livery): THREE.BufferGeometry {
   const at = (f: number) => d + sheer(spec, f);
   if (spec.steam) {
     const { funnelF, wheelF } = spec.steam;
-    parts.push(spar(v(0, d, -funnelF), v(0, d + 12, -funnelF), 1.35, 1.25, '#17181b'));
-    parts.push(spar(v(0, d + 11.3, -funnelF), v(0, d + 12.2, -funnelF), 1.5, 1.5, '#2a2c30'));
+    parts.push(spar(v(0, d, -funnelF), v(0, d + 12, -funnelF), 1.35, 1.25, '#17181b', 20));
+    parts.push(spar(v(0, d + 11.3, -funnelF), v(0, d + 12.2, -funnelF), 1.5, 1.5, '#2a2c30', 20));
     // The bridge: a walkway between the paddle boxes.
-    parts.push(box(spec.beam + 4, 0.25, 1.8, 0, steamBridge(spec) - 0.125, -wheelF, '#8d6f48'));
+    if (paddles(spec)) parts.push(box(spec.beam + 4, 0.25, 1.8, 0, steamBridge(spec) - 0.125, -wheelF, '#8d6f48'));
   }
   // Pivot guns stand on a turntable on the centreline.
   for (const k of spec.decks.filter((q) => q.pivot))

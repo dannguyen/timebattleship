@@ -1,5 +1,5 @@
 import { clamp } from '../sim/math';
-import { halfWidth, type ShipSpec } from '../sim/specs';
+import { halfWidth, paddles, type ShipSpec } from '../sim/specs';
 import { lightGuns, sheer, steelSheer } from './deck';
 import { BRIDGE as YAMATO, CARRIAGE, EYE, deckBoats, gunSize, mastRadius, sideAt, steamBridge } from './scale';
 import { worksOf } from './works';
@@ -218,7 +218,7 @@ export function helm(spec: ShipSpec, rel: number) {
     return { f: BRIDGE.f + Math.max(0, c) * out, s: c > 0 ? n * out : clamp(n * 5, -1, 1) * (out + clamp(-c * 3, 0, 1) * (BRIDGE.wing - 0.4 - out)), y: d + BRIDGE.floor + EYE };
   }
   // On the bridge between the paddle boxes, and out at one end of it to look aft past the funnel.
-  if (spec.form === 'timber' && spec.steam) return { f: spec.steam.wheelF, s: (c > 0 ? n : clamp(n * 5, -1, 1)) * (spec.beam / 2 + 1.5), y: steamBridge(spec) + EYE };
+  if (paddles(spec)) return { f: spec.steam!.wheelF, s: (c > 0 ? n : clamp(n * 5, -1, 1)) * (spec.beam / 2 + 1.5), y: steamBridge(spec) + EYE };
   // On the turret's roof.
   if (spec.form === 'raft') return { f: spec.turrets[0].f + c * 1.6, s: n * 1.6, y: d + spec.turrets[0].height + 0.08 + EYE };
   const { f, reach } = beat(spec);

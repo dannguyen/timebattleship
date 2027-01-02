@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp } from '../sim/math';
-import { halfWidth, tierCount, type ShipSpec } from '../sim/specs';
+import { halfWidth, tierCount, paddles, type ShipSpec } from '../sim/specs';
 import { lightGuns } from './deck';
 import { BRIDGE, BULWARK, CARRIAGE, HAMMOCKS, HATTED, RAIL, RATLINE, RISER, RUNG, WHEEL, WHEEL_HUB, anchorShank, gunSize, mastRadius, portSize, sideAt, steamBridge, sternLights, topSize, yardRadius } from './scale';
 import { fair, SPAR, box, lift, paint, sheer, spar, v, sternTop } from './shapes';
@@ -110,7 +110,7 @@ function timber(spec: ShipSpec, liv: Livery, lines: Lines): Solid[] {
     parts.push(surface(q, color));
   };
   moulding(1.25, 0.28, 0.14, liv.wale);
-  moulding(d + 0.3, 0.16, 0.16, spec.steam ? liv.trim : GILT, -0.5, 0.47, 0.96);
+  moulding(d + 0.3, 0.16, 0.16, paddles(spec) ? liv.trim : GILT, -0.5, 0.47, 0.96);
   moulding(d + BULWARK - 0.14, 0.14, 0.14, '#6b4a2c', -0.5, 0.47, 0.92);
 
   for (const deck of spec.decks.filter((k) => !k.pivot))
@@ -277,7 +277,8 @@ function timber(spec: ShipSpec, liv: Livery, lines: Lines): Solid[] {
     parts.push(box(2.6, 0.9, 4, 0, d + 0.45, -wheelF + 5.5, '#7a5632'), box(2.2, 0.1, 3.6, 0, d + 0.95, -wheelF + 5.5, '#b9cdd0'));
     for (const s of [1, -1]) {
       parts.push(drum(0.32, 2.4, s * 2.6, d + 1.2, -u - 3, '#d9d2be', 8), paint(new THREE.SphereGeometry(0.62, 8, 6).translate(s * 2.6, d + 2.6, -u - 3.2), '#d9d2be'));
-      const f = -L * 0.28;
+      // Without paddle boxes the captain stands at the rail aft, so hers hang amidships.
+      const f = L * (paddles(spec) ? -0.28 : 0.08);
       const x = s * (hw(f) + 1.5);
       parts.push(shipsBoat(8, 2, '#e8e0cc').translate(x, at(f) + 1.1, -f));
       for (const q of [-3, 3]) {
@@ -287,7 +288,7 @@ function timber(spec: ShipSpec, liv: Livery, lines: Lines): Solid[] {
     }
     // Rail along the bridge between the paddle boxes.
     const y = steamBridge(spec);
-    for (const q of [-0.85, 0.85]) {
+    for (const q of paddles(spec) ? [-0.85, 0.85] : []) {
       parts.push(box(B + 4, 0.08, 0.08, 0, y + RAIL, -wheelF + q, GILT));
       for (let i = -5; i <= 5; i++) parts.push(box(0.08, RAIL, 0.08, (i / 5) * (B / 2 + 1.9), y + RAIL / 2, -wheelF + q, '#e8e0cc'));
     }
@@ -575,7 +576,7 @@ export function crewSpots(spec: ShipSpec): [number, number, number, number][] {
     if (form === 'timber') {
       if (hatches(spec).some((h) => Math.abs(f - h.f) < h.half + room && Math.abs(x) < 1.6 + room)) continue;
       if (Math.abs(deckAt(spec, f + 0.3) - deckAt(spec, f - 0.3)) > 0.12) continue;
-      if (!spec.steam && Math.abs(f - beat(spec).f) < 2) continue;
+      if (!paddles(spec) && Math.abs(f - beat(spec).f) < 2) continue;
     }
     on(x, f, form === 'timber' && Math.abs(x) > w * 0.5 ? (x > 0 ? -Math.PI / 2 : Math.PI / 2) : r() * 6.3);
   }

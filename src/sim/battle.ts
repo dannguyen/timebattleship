@@ -137,6 +137,13 @@ export const FLEET: Entry[] = [
     ai: { aimError: 0.045, reaction: 0.6, preferRange: 310 },
   },
   {
+    id: 'napoleon',
+    names: ['Napoléon', 'Algésiras'],
+    blurb: 'The first battleship designed around a steam engine, and the last word in wooden ones. A ninety-gun broadside, shells among the shot, and a screw under water where nobody can hit it. She goes where she likes, whatever the wind.',
+    stubbornness: 1.1,
+    ai: { aimError: 0.045, reaction: 0.65, preferRange: 170 },
+  },
+  {
     id: 'monitor',
     names: ['Monitor', 'Passaic'],
     blurb: 'A raft with a gun turret. Aim anywhere but dead ahead, where the pilot house is in the way. Round shot bounces off her iron, but she is slow, and slower to load.',

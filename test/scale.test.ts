@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SPECS, halfWidth, type ShipSpec } from '../src/sim/specs';
+import { SPECS, halfWidth, paddles, type ShipSpec } from '../src/sim/specs';
 import { crewSpots, figure, hullDetail } from '../src/view/details';
 import { BULWARK, EYE, HAMMOCKS, HATTED, PERSON, anchorShank, deckBoats, gunSize, mastRadius, portSize, steamBridge, topSize } from '../src/view/scale';
 import { BODY, capstan, deckAt, fifeRail, hatches, helm, solids } from '../src/view/walk';
@@ -46,7 +46,7 @@ describe('people', () => {
       expect(Math.hypot(at.f - last.f, at.s - last.s)).toBeLessThan(0.35);
       last = at;
       if (spec.form !== 'timber') continue;
-      if (spec.steam) expect(at.y).toBeCloseTo(steamBridge(spec) + EYE, 5);
+      if (paddles(spec)) expect(at.y).toBeCloseTo(steamBridge(spec) + EYE, 5);
       else {
         expect(at.y - deckAt(spec, at.f)).toBeGreaterThanOrEqual(EYE - 1e-9);
         for (const o of things) expect(gap(o, at.f, at.s)).toBeGreaterThan(BODY - 0.02);
