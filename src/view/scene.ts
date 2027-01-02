@@ -10,8 +10,13 @@ import { PLUNGE } from '../sim/death';
 import { Lifeboats } from './lifeboats';
 import { Debris } from './debris';
 import { Ocean } from './ocean';
-import { Particles } from './particles';
+import { Particles, SUN } from './particles';
 import { HAZE, makeSky } from './sky';
+import { Lamps } from './lamps';
+import { Mirror } from './mirror';
+import { Picture } from './picture';
+import { Sheets } from './sheets';
+import { Sparks } from './sparks';
 import { ShipModel, type Livery } from './shipModel';
 import { BODY, Walk, helm } from './walk';
 import { worksOf } from './works';
@@ -74,11 +79,16 @@ export class Scene {
   private proposal = cross(0.5);
   private scene = new THREE.Scene();
   private sun = new THREE.DirectionalLight(0xffe2b8, 3.1);
-  private ocean = new Ocean();
+  private mirror = new Mirror();
+  private ocean = new Ocean(this.mirror.uniforms);
+  private picture: Picture;
+  private lamps = new Lamps();
+  private sparks = new Sparks(4000);
+  private sheets = new Sheets(SUN);
   private models = new Map<number, ShipModel>();
   private smoke = new Particles({ capacity: 9000, ragged: 0.8, order: 5 });
   private foam = new Particles({ capacity: 7000, ragged: 1.1, order: 1, flat: true });
-  private spray = new Particles({ capacity: 5000, ragged: 0.5, order: 4 });
+  private spray = new Particles({ capacity: 5000, ragged: 0.5, order: 4, clear: true });
   private flash = new Particles({ capacity: 3000, ragged: 0.4, order: 6, additive: true });
   /** Powder smoke from muskets, kept apart because it is close to you, and so as not to crowd out the guns'. */
   private wisps = new Particles({ capacity: 1800, ragged: 0.8, order: 5 });
@@ -116,13 +126,14 @@ export class Scene {
     canvas: HTMLCanvasElement,
     private sound: Sound,
   ) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
     // Broken hulls are cut in two with these.
     this.renderer.localClippingEnabled = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
+    this.picture = new Picture(this.renderer);
     this.scene.background = new THREE.Color(0x12343d);
 
     this.scene.add(new THREE.HemisphereLight(0xbcd8e0, 0x24403f, 1.5));
@@ -143,7 +154,7 @@ export class Scene {
     tail.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: at.count }, (_, i) => [1, 1, 1, at.getZ(i) > -0.5 ? 0.85 : 0]).flat(), 4));
     this.trails = new THREE.InstancedMesh(tail, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false, toneMapped: false }), MAX_SHOTS);
     this.trails.frustumCulled = false;
-    this.scene.add(this.ocean.mesh, this.ocean.near, this.shots, this.trails, this.debris.mesh, this.boats.group, this.foam.mesh, this.spray.mesh, this.smoke.mesh, this.wisps.mesh, this.flash.mesh, this.aim.group);
+    this.scene.add(this.ocean.mesh, this.ocean.near, this.shots, this.trails, this.debris.mesh, this.boats.group, this.foam.mesh, this.spray.mesh, this.smoke.mesh, this.wisps.mesh, this.flash.mesh, this.aim.group, this.lamps.group, this.sparks.mesh, this.sheets.mesh);
     this.wisps.veil.value.set(1, 2);
     this.lead = new THREE.Mesh(
       new THREE.RingGeometry(0.72, 1, 4, 1).rotateX(-Math.PI / 2),
@@ -157,6 +168,9 @@ export class Scene {
 
   private resize() {
     this.renderer.setSize(innerWidth, innerHeight, false);
+    const px = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    this.picture.resize(px.x, px.y);
+    this.mirror.resize(px.x, px.y);
     this.camera.aspect = innerWidth / innerHeight;
     this.standoff = clamp(1.15 / this.camera.aspect, 1, 2);
     this.camera.updateProjectionMatrix();
@@ -170,6 +184,9 @@ export class Scene {
     this.models.clear();
     for (const p of [this.smoke, this.wisps, this.foam, this.spray, this.flash]) p.clear();
     this.debris.clear();
+    this.lamps.clear();
+    this.sparks.clear();
+    this.sheets.clear();
     this.boats.clear();
     this.wounds = [];
     this.ocean.reset();
@@ -357,6 +374,7 @@ export class Scene {
           // You feel your own shot go home.
           if (e.by === playerId) this.shake = Math.max(this.shake, Math.min(0.6, this.shake + 0.05));
         }
+        if (e.result.kind === 'armour') this.sparks.burst(e.x, e.y, e.z, Math.round(5 + 5 * bulk(e.weight)), 38, 0.55, 0.07, this.outward(e.ship, e.x, e.z));
         if (e.result.exploded) this.blast(e.x, e.y + 1, e.z, bulk(e.weight));
         if (e.result.exploded && e.weight > 500) this.sound.explosion(this.earshot(e.x, e.z));
         if (e.result.kind !== 'rig' && e.result.kind !== 'deck') e.result.kind === 'armour' ? this.sound.clang(this.earshot(e.x, e.z)) : this.sound.hit(this.earshot(e.x, e.z));
@@ -405,6 +423,8 @@ export class Scene {
             });
           this.blast(e.ship.x + f.x * q, 6 + Math.random() * 8, e.ship.z + f.z * q, 4);
         }
+        this.light(e.ship.x, 16, e.ship.z, 5000, 0.7, 0xffa550);
+        this.sparks.burst(e.ship.x, 8, e.ship.z, 320, 95, 4.5, 0.32);
         this.sound.explosion(this.earshot(e.ship.x, e.ship.z));
         this.shake = 1.4;
       } else if (e.type === 'mast' || e.type === 'collide') {
@@ -425,12 +445,26 @@ export class Scene {
     }
   }
 
+  /** A flash that lights up whatever is round it. Gentler for anyone who has asked for less movement. */
+  private light(x: number, y: number, z: number, power: number, fade: number, color: number) {
+    this.lamps.flash(x, y, z, power * (this.calm ? 0.35 : 1), fade, color);
+  }
+
+  /** Away from a ship's side, and a little up. */
+  private outward(s: Ship, x: number, z: number) {
+    const o = starboard(s.heading);
+    const k = Math.sign((x - s.x) * o.x + (z - s.z) * o.z) || 1;
+    return { x: o.x * k, y: 0.35, z: o.z * k };
+  }
+
   private puffs = 11;
   private earshot = (x: number, z: number) => Math.hypot(x - this.focus.x, z - this.focus.z);
 
   /** A Type 3 shell opening: a cone of burning fragments falling on everything below. */
   private shower(x: number, y: number, z: number) {
     const r = Math.random;
+    this.light(x, y, z, 5000, 0.35, 0xffc890);
+    this.sparks.burst(x, y, z, 160, 60, 2.6, 0.22);
     this.flash.add({ x, y, z, life: 0.25, size: 14, grow: 20, alpha: 1, color: [1, 0.85, 0.6] });
     for (let i = 0; i < 55; i++) {
       const a = r() * Math.PI * 2;
@@ -450,6 +484,9 @@ export class Scene {
     const dz = -Math.cos(brg);
     const r = Math.random;
     const glare = this.view === 'map' ? 1 : 0.45;
+    this.light(x + dx * 5 * k, y + 1, z + dz * 5 * k, 900 * k * k, 0.07 * Math.sqrt(k), 0xffb060);
+    // Bits of burning wad.
+    this.sparks.burst(x + dx * 2, y, z + dz * 2, Math.round(4 * k), 55 * Math.sqrt(k), 0.5 * Math.sqrt(k), 0.07 * k, { x: dx, y: 0.05, z: dz });
     this.flash.add({ x: x + dx * 2, y, z: z + dz * 2, life: 0.13 * Math.sqrt(k), size: 4.6 * k * glare, grow: 8 * k * glare, alpha: glare, color: [1, 0.76, 0.36] });
     this.flash.add({ x: x + dx * 5 * k, y, z: z + dz * 5 * k, life: 0.09 * Math.sqrt(k), size: 3.2 * k * glare, grow: 8 * k * glare, alpha: glare, color: [1, 0.58, 0.18] });
     for (let i = 0; i < this.puffs * (k > 1 ? 2 : 1); i++) {
@@ -503,6 +540,8 @@ export class Scene {
   private blast(x: number, y: number, z: number, k: number) {
     const r = Math.random;
     this.jar(x, z, 0.35 * k);
+    this.light(x, y + 3, z, 1500 * k, 0.14 + 0.06 * k, 0xffa04a);
+    this.sparks.burst(x, y, z, Math.round(10 + 12 * k), 34 * Math.sqrt(k), 0.9 + 0.35 * k, 0.09 + 0.05 * k);
     this.flash.add({ x, y, z, life: 0.16 + 0.1 * k, size: 3 * k, grow: 5 * k, alpha: 1, color: [1, 0.66, 0.24] });
     for (let i = 0; i < 6 + 5 * k; i++) {
       const g = 0.12 + r() * 0.22;
@@ -521,6 +560,7 @@ export class Scene {
     const r = Math.random;
     const y = this.ocean.height(x, z);
     if (k > 0.32) this.ocean.ring(x, z, k);
+    if (k > 0.5) this.sheets.cast(x, y, z, k);
     const wide = Math.max(1, k);
     for (let i = 0; i < 9 * k + 1; i++)
       this.spray.add({
@@ -537,6 +577,12 @@ export class Scene {
         alpha: 0.62,
         color: [0.88, 0.94, 0.94],
       });
+    // Mist round the foot of it.
+    if (k > 0.5)
+      for (let i = 0; i < 7; i++) {
+        const a = (i / 7) * Math.PI * 2 + r();
+        this.spray.add({ x: x + Math.cos(a) * wide, y: y + 0.5, z: z + Math.sin(a) * wide, vx: Math.cos(a) * 4 * wide, vy: 2 + r() * 3, vz: Math.sin(a) * 4 * wide, gravity: 5, life: 0.9 + r() * 0.5, size: 1.1 * wide, grow: 2.4 * wide, alpha: 0.4, color: [0.88, 0.94, 0.94], fadeIn: 0.05 });
+      }
     this.foam.add({ x, y: y + 0.4, z, life: 3.5, size: 1, grow: 5 * k, alpha: 0.6, color: [0.8, 0.88, 0.88] });
   }
 
@@ -913,7 +959,7 @@ export class Scene {
     const wz = Math.cos(world.wind.from) * 7 * world.wind.strength;
     for (const p of [this.smoke, this.wisps, this.foam, this.spray, this.flash]) p.update(simDt, wx, wz);
 
-    this.debris.update(simDt, (x, z) => this.ocean.height(x, z), (x, z) => this.splash(x, z, 0.3));
+    this.debris.update(simDt, (x, z) => this.ocean.height(x, z), (x, z) => this.splash(x, z, 0.3), low ? 0.5 : 1); // oversized, to be seen from above
     const o = new THREE.Object3D();
     const n = Math.min(MAX_SHOTS, world.shots.length);
     for (let i = 0; i < n; i++) {
@@ -937,7 +983,21 @@ export class Scene {
       m.instanceMatrix.needsUpdate = true;
       if (m.instanceColor) m.instanceColor.needsUpdate = true;
     }
-    this.renderer.render(this.scene, this.camera);
+    this.sparks.update(simDt);
+    this.sheets.update(simDt);
+    // The two worst fires near you light up their surroundings.
+    const burning = world.ships
+      .filter((s) => s.fire > 0.08 && s.status !== 'sunk' && (s.death?.progress ?? 0) < 0.75)
+      .map((s) => ({ x: s.x, y: s.spec.deckHeight + 5, z: s.z, power: 260 + 900 * s.fire, d: far(s) / (0.3 + s.fire) }))
+      .sort((a, b) => a.d - b.d);
+    this.lamps.update(simDt, burning);
+    if (low) {
+      const distant = [...this.models.values()].filter((m) => far(m.ship) * (this.camera.fov / WIDE) > 900).map((m) => m.root);
+      this.mirror.draw(this.renderer, this.scene, this.camera, [
+        this.ocean.mesh, this.ocean.near, this.sky, this.foam.mesh, this.wisps.mesh, this.debris.mesh, this.aim.group, this.lead, this.laid, this.proposal, ...distant,
+      ]);
+    }
+    this.picture.draw(this.scene, this.camera);
   }
 
 }
@@ -945,7 +1005,7 @@ export class Scene {
 /** How much bigger than a shell gun's its flash, splash and burst should look. */
 const BLACK = new THREE.Color(0x0b0b0d);
 const PALE = new THREE.Color(0xf3ead2);
-const HOT = new THREE.Color(0xffa23c);
+const HOT = new THREE.Color(0xffa23c).multiplyScalar(4);
 
 const bulk = (weight: number) => clamp(Math.cbrt(weight / 103) * 1.15, 1, 3.6);
 

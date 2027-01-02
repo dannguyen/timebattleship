@@ -84,7 +84,7 @@ export class Debris {
     this.mesh.instanceColor!.needsUpdate = true;
   }
 
-  update(dt: number, height: (x: number, z: number) => number, splash: (x: number, z: number) => void) {
+  update(dt: number, height: (x: number, z: number) => number, splash: (x: number, z: number) => void, scale = 1) {
     if (!this.live || dt <= 0) return;
     const m = new THREE.Matrix4();
     const turn = new THREE.Quaternion();
@@ -119,7 +119,7 @@ export class Debris {
         c.q.slerp(flat.setFromEuler(level.set(0, level.y, 0)), Math.min(1, dt * 3));
       }
       // Waterlogged pieces dwindle away at the end.
-      size.copy(c.size).multiplyScalar(Math.min(1, (c.life - c.age) / 1.5));
+      size.copy(c.size).multiplyScalar(scale * Math.min(1, (c.life - c.age) / 1.5));
       this.mesh.setMatrixAt(i, m.compose(c.p, c.q, size));
     });
     this.mesh.instanceMatrix.needsUpdate = true;

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { clamp } from '../sim/math';
 import type { Ship, Wind } from '../sim/ship';
+import { SUN } from './particles';
 import { NOISE } from './surface';
 
 /** [angle from wind, amplitude, wavelength]. Evaluated in both JS (ship motion) and GLSL (surface). */
@@ -100,16 +101,17 @@ export class Ocean {
     uWay: { value: Array.from({ length: WAKES }, () => new THREE.Vector4()) },
     uShipCount: { value: 0 },
     uRings: { value: Array.from({ length: RINGS }, () => new THREE.Vector4(0, 0, 99, 0)) },
+    uSun: { value: SUN },
   };
   private nextRing = 0;
   private time = 0;
   private windAngle: number | null = null;
 
-  constructor() {
+  constructor(mirror: Record<string, THREE.IUniform>) {
     const geo = new THREE.PlaneGeometry(SIZE, SIZE, CELLS, CELLS).rotateX(-Math.PI / 2);
     const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5, metalness: 0 });
     mat.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, this.uniforms);
+      Object.assign(sh.uniforms, this.uniforms, mirror);
       const common = WATER;
       sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\n${common}`).replace(
         '#include <begin_vertex>',
@@ -133,6 +135,9 @@ export class Ocean {
           /* glsl */ `#include <common>
           ${common}
           uniform vec2 uWindDir;
+          uniform vec3 uSun;
+          uniform sampler2D uMirror;
+          uniform mat4 uMirrorVP;
           ${NOISE}
           // Wind-stretched chop, moving downwind.
           float chop(vec2 p) {
@@ -161,8 +166,28 @@ export class Ocean {
           normal = normalize((viewMatrix * vec4(normalize(vec3(-slope.x, 1.0, -slope.y)), 0.0)).xyz);
           // Seen at a low angle, water is mostly sky.
           float glance = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 4.0) * uLow;
-          diffuseColor.rgb *= 1.0 - glance * 0.7;
-          totalEmissiveRadiance += vec3(0.25, 0.34, 0.39) * glance * 0.62;`,
+          if (uLow > 0.5) {
+            vec3 tilt = normalize(vec3(-slope.x, 1.0, -slope.y));
+            vec3 ray = vSea - cameraPosition;
+            float away = length(ray);
+            ray /= away;
+            vec3 back = reflect(ray, tilt);
+            float high = abs(back.y), toSun = max(0.0, dot(vec3(back.x, high, back.z), uSun));
+            vec3 seen = mix(vec3(0.30, 0.38, 0.42), vec3(0.07, 0.17, 0.27), pow(smoothstep(0.0, 0.75, high), 0.65)) + vec3(1.0, 0.78, 0.5) * pow(toSun, 7.0) * 0.14;
+            // Ships stand in the water upside down, broken up by the waves.
+            vec3 bend = back - vec3(ray.x, -ray.y, ray.z);
+            vec4 m = uMirrorVP * vec4(vec3(vSea.x, 0.0, vSea.z) + bend * min(away, 150.0) * 0.17, 1.0);
+            vec2 mp = m.xy / m.w * 0.5 + 0.5;
+            vec2 rim = smoothstep(vec2(0.0), vec2(0.04), mp) * (1.0 - smoothstep(vec2(0.96), vec2(1.0), mp));
+            vec4 ship = texture2D(uMirror, mp) * rim.x * rim.y * smoothstep(0.1, 0.45, vCalm + 0.1);
+            seen = seen * (1.0 - ship.a) + min(ship.rgb, vec3(6.0));
+            float foamy = clamp(froth + cap, 0.0, 1.0);
+            glance = min(1.0, glance + 0.05) * (1.0 - foamy * 0.8);
+            diffuseColor.rgb *= 1.0 - glance * 0.75;
+            totalEmissiveRadiance += seen * glance * 0.8;
+            // The sun in ten thousand little mirrors.
+            totalEmissiveRadiance += vec3(1.0, 0.84, 0.6) * pow(toSun, 420.0) * 7.0 * smoothstep(0.45, 0.75, vnoise(vSea.xz * 2.6 + uTime)) * (1.0 - foamy);
+          }`,
         )
         .replace(
           '#include <color_fragment>',

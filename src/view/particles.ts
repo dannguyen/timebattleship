@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import { LAMPS, lampUniforms } from './lamps';
+import { UNTONE } from './picture';
+
+/** Towards the sun. */
+export const SUN = new THREE.Vector3(-420, 520, -260).normalize();
 
 export interface Puff {
   x: number;
@@ -23,6 +28,8 @@ export interface Puff {
 interface Options {
   capacity: number;
   flat?: boolean;
+  /** Water: light comes through it, so its far side is never dark. */
+  clear?: boolean;
   additive?: boolean;
   /** 0 = hard dots, 1 = ragged smoke. */
   ragged: number;
@@ -58,7 +65,7 @@ export class Particles {
     geo.setAttribute('aShape', this.shape);
     geo.instanceCount = 0;
     const mat = new THREE.ShaderMaterial({
-      uniforms: { uVeil: this.veil },
+      uniforms: { uVeil: this.veil, uSun: { value: SUN }, ...lampUniforms },
       transparent: true,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -66,12 +73,15 @@ export class Particles {
       vertexShader: /* glsl */ `
         attribute vec3 aPos; attribute vec4 aCol; attribute vec2 aShape;
         uniform vec2 uVeil;
-        varying vec2 vUv; varying vec4 vCol; varying float vSeed;
+        varying vec2 vUv; varying vec4 vCol; varying float vSeed; varying vec2 vTurned; varying vec3 vLamp; varying vec3 vSun;
+        uniform vec3 uSun;
+        ${LAMPS}
         void main() {
+          vLamp = lampsAt(aPos); vSun = (viewMatrix * vec4(uSun, 0.0)).xyz;
           vCol = aCol; vSeed = aShape.y;
           float c = cos(aShape.y), s = sin(aShape.y);
           vec2 q = mat2(c, s, -s, c) * position.xy * aShape.x;
-          vUv = position.xy;
+          vUv = position.xy; vTurned = mat2(c, s, -s, c) * position.xy;
           ${
             opts.flat
               ? 'gl_Position = projectionMatrix * viewMatrix * vec4(aPos + vec3(q.x, 0.0, q.y), 1.0);'
@@ -79,7 +89,8 @@ export class Particles {
           }
         }`,
       fragmentShader: /* glsl */ `
-        varying vec2 vUv; varying vec4 vCol; varying float vSeed;
+        varying vec2 vUv; varying vec4 vCol; varying float vSeed; varying vec2 vTurned; varying vec3 vLamp; varying vec3 vSun;
+        ${UNTONE}
         float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
         float noise(vec2 p) {
           vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -92,6 +103,17 @@ export class Particles {
           float a = vCol.a * edge;
           if (a < 0.004) discard;
           vec3 c = vCol.rgb * (1.0 + (n - 0.5) * ${(opts.ragged * 0.35).toFixed(2)});
+          ${
+            opts.additive
+              ? // Hotter than white in the middle, so that it glows.
+                'c *= 1.0 + 1.5 * edge * edge;'
+              : opts.flat
+                ? 'c = untone(c) + min(vLamp * c * 0.06, vec3(0.8));'
+                : `// A ball of it, lumpy, with a bright side and a dark one.
+          vec3 n3 = normalize(vec3(vTurned + (n - 0.5) * 1.6, sqrt(max(0.0, 1.0 - r * r)) + 0.25));
+          float lit = dot(n3, vSun) * 0.5 + 0.5;
+          c = untone(c * mix(${opts.clear ? '0.84' : '0.42'}, 1.06, smoothstep(0.15, 0.95, lit))) + min(vLamp * (c * 0.07 + 0.01), vec3(1.1, 0.75, 0.42));`
+          }
           gl_FragColor = vec4(c, a);
           #include <colorspace_fragment>
         }`,
