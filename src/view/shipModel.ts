@@ -478,7 +478,8 @@ export class ShipModel {
     const steel = new THREE.MeshStandardMaterial({ color: '#1b1c1e', roughness: 0.5, metalness: 0.4 });
     for (const t of spec.turrets) spec.form === 'raft' ? this.buildTurret(spec, t, liv, wood, steel) : this.buildGreatTurret(spec, t, liv, wood);
     for (const m of spec.secondary) this.buildSmallMount(m, liv, wood);
-    spec.masts.forEach((_, i) => this.masts.push(this.buildMast(i, liv, wood)));
+    const sticks = spec.form === 'timber' ? { pole: weathered('timber', 'up'), yard: weathered('timber', 'athwart') } : { pole: wood, yard: wood };
+    spec.masts.forEach((_, i) => this.masts.push(this.buildMast(i, liv, wood, sticks)));
 
     const fly = ensign(spec);
     const flagGeo = new THREE.PlaneGeometry(fly, fly * 0.64, 10, 3).translate(fly / 2, 0, 0);
@@ -631,7 +632,7 @@ export class ShipModel {
     }
   }
 
-  private buildMast(i: number, liv: Livery, wood: THREE.Material): MastView {
+  private buildMast(i: number, liv: Livery, wood: THREE.Material, sticks: { pole: THREE.Material; yard: THREE.Material }): MastView {
     const spec = this.ship.spec;
     const lateen = spec.rig === 'lateen' || (spec.castle > 0 && i === 2);
     const m = spec.masts[i];
@@ -685,7 +686,7 @@ export class ShipModel {
       addSail(sailGeometry(w * 0.93, k * foot * 0.93, H * drop), setAt, yards, H * y - 0.2, -0.95);
     });
     if (yardParts.length) {
-      const mesh = new THREE.Mesh(mergeGeometries(yardParts), wood);
+      const mesh = new THREE.Mesh(mergeGeometries(yardParts), sticks.yard);
       mesh.castShadow = true;
       yards.add(mesh);
     }
@@ -753,7 +754,7 @@ export class ShipModel {
       root.add(this.pennant);
     }
 
-    const pole = new THREE.Mesh(mergeGeometries(poles), wood);
+    const pole = new THREE.Mesh(mergeGeometries(poles), sticks.pole);
     pole.castShadow = true;
     root.add(pole, yards);
     this.root.add(root);

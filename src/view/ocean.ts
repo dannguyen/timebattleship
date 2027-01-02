@@ -63,8 +63,9 @@ const WATER = /* glsl */ `
   }
 
   // Height of the water thrown up by ships and shot, and how much foam lies on it.
-  vec2 stir(vec2 p) {
-    vec2 r = vec2(0.0);
+  // Last, how clearly you can see down into it beside a hull.
+  vec3 stir(vec2 p) {
+    vec3 r = vec3(0.0);
     for (int i = 0; i < ${WAKES}; i++) {
       if (i >= uShipCount) break;
       vec4 a = uShips[i], b = uWay[i];
@@ -80,6 +81,8 @@ const WATER = /* glsl */ `
       float t = clamp(f / a.w, -1.0, 1.0);
       float hull = b.y * pow(max(0.0, 1.0 - pow(abs(t), 3.0)), 0.6);
       float off = as - hull;
+      float band = b.y * 0.9 + 3.0;
+      r.z = max(r.z, (1.0 - smoothstep(0.4, band, off)) * (1.0 - smoothstep(a.w, a.w + band, abs(f))));
       if (back > 0.0) {
         float line = b.y * 0.4 + back * 0.33, w = 1.3 + back * 0.05;
         float q = (as - line) / w;
@@ -117,6 +120,8 @@ export class Ocean {
   readonly mesh: THREE.Mesh;
   /** The same water for a camera near the surface: fine underfoot, and out to the horizon. */
   readonly near: THREE.Mesh;
+  /** The dark of deep water, far below, for where the surface is clear enough to see through. */
+  readonly bed = new THREE.Mesh(new THREE.PlaneGeometry(9000, 9000).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(0.02, 0.15, 0.17) }));
   private uniforms = {
     uTime: { value: 0 },
     uWaves: { value: WAVES.map(() => new THREE.Vector4()) },
@@ -136,7 +141,7 @@ export class Ocean {
 
   constructor(mirror: Record<string, THREE.IUniform>) {
     const geo = new THREE.PlaneGeometry(SIZE, SIZE, CELLS, CELLS).rotateX(-Math.PI / 2);
-    const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5, metalness: 0 });
+    const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5, metalness: 0, transparent: true });
     mat.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, this.uniforms, mirror, this.field.uniforms);
       const [TA, TB] = [this.field.waves.band.tile.toFixed(1), this.field.ripples.band.tile.toFixed(1)];
@@ -282,11 +287,13 @@ export class Ocean {
           sea = mix(sea, vec3(0.09, 0.30, 0.30), cover * 0.45);
           sea = mix(sea, vec3(0.84, 0.90, 0.89), cap * mix(1.0, 0.6, smoothstep(0.5, 1.5, px)));
           // Foam from wakes and splashes breaks up into lace as it dies.
-          vec2 stirred = stir(vSea.xz);
+          vec3 stirred = stir(vSea.xz);
           float froth = smoothstep(0.94 - stirred.y - px * 0.05, 1.38 - stirred.y + px * 0.05, web * 1.1 + 0.2) * step(0.02, stirred.y);
           sea = mix(sea, vec3(0.10, 0.30, 0.31), clamp(stirred.y, 0.0, 1.0) * 0.55);
           sea = mix(sea, vec3(0.86, 0.91, 0.90), froth * 0.9);
-          diffuseColor.rgb = sea;`,
+          diffuseColor.rgb = sea;
+          // Close in to a ship, you see her side going down into the water.
+          diffuseColor.a = 1.0 - stirred.z * 0.8 * (1.0 - clamp(froth * 0.8 + cap, 0.0, 1.0));`,
         );
     };
     this.mesh = new THREE.Mesh(geo, mat);
@@ -296,6 +303,9 @@ export class Ocean {
     this.near.receiveShadow = true;
     this.near.frustumCulled = false;
     this.near.visible = false;
+    // Before smoke and spray, which lie over it.
+    this.mesh.renderOrder = this.near.renderOrder = -1;
+    this.bed.frustumCulled = false;
   }
 
   /** Tells the water which ships are moving through it; those first in the list matter most. */
@@ -345,6 +355,7 @@ export class Ocean {
     this.mesh.scale.set(k, 1, k);
     const cell = (SIZE / CELLS) * k;
     this.mesh.position.set(Math.round(focus.x / cell) * cell, 0, Math.round(focus.z / cell) * cell);
+    this.bed.position.set(focus.x, -40, focus.z);
   }
 
   /** Swaps to the sheet for a low camera standing here, or back. */

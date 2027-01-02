@@ -156,7 +156,7 @@ export class Scene {
     tail.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: at.count }, (_, i) => [1, 1, 1, at.getZ(i) > -0.5 ? 0.85 : 0]).flat(), 4));
     this.trails = new THREE.InstancedMesh(tail, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false, toneMapped: false }), MAX_SHOTS);
     this.trails.frustumCulled = false;
-    this.scene.add(this.ocean.mesh, this.ocean.near, this.shots, this.trails, this.debris.mesh, this.boats.group, this.foam.mesh, this.spray.mesh, this.smoke.mesh, this.wisps.mesh, this.flash.mesh, this.aim.group, this.course.group, this.lamps.group, this.sparks.mesh, this.sheets.mesh);
+    this.scene.add(this.ocean.mesh, this.ocean.near, this.ocean.bed, this.shots, this.trails, this.debris.mesh, this.boats.group, this.foam.mesh, this.spray.mesh, this.smoke.mesh, this.wisps.mesh, this.flash.mesh, this.aim.group, this.course.group, this.lamps.group, this.sparks.mesh, this.sheets.mesh);
     this.wisps.veil.value.set(1, 2);
     this.lead = new THREE.Mesh(
       new THREE.RingGeometry(0.72, 1, 4, 1).rotateX(-Math.PI / 2),
