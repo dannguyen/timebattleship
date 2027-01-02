@@ -25,6 +25,8 @@ export interface DeckSpec {
   shell?: boolean;
   /** Mounted on the centreline, so the same guns serve whichever side is engaged. */
   pivot?: boolean;
+  /** Short and wide, for close work. */
+  carronade?: boolean;
   /** Which turret these guns are in. */
   mount?: number;
 }
@@ -208,7 +210,7 @@ export const SPECS = {
     id: 'vasa', rate: '56-gun royal ship', year: 1628, length: 47.5, beam: 11.7, deckHeight: 6.4,
     decks: [row(12, 1.9, 24, 0.32, -0.42), row(12, 4.3, 24, 0.33, -0.42), row(4, 7.3, 3, -0.24, -0.42)],
     crew: 445, maxSpeed: 9.8, turnRate: 0.135, reload: 58, ignition: 1.1, toughness: 1, scatter: 1.5,
-    weatherly: -4, oldRig: true, barque: true, castle: 4.6, tender: 1.9, mastHeight: 52,
+    weatherly: -4, oldRig: true, barque: true, castle: 4.6, tender: 1.9, mastHeight: 48,
   }),
   sovereign: ship({
     id: 'sovereign', rate: '102-gun royal ship', year: 1637, length: 51, beam: 14.7, deckHeight: 8.4,
@@ -235,7 +237,7 @@ export const SPECS = {
     weatherly: -3, oldRig: true, mastHeight: 42,
   }),
   threedecker: ship({
-    id: 'threedecker', rate: '100-gun three-decker', year: 1765, length: 60, beam: 15.8, deckHeight: 8.8,
+    id: 'threedecker', rate: '100-gun three-decker', year: 1765, length: 57, beam: 15.8, deckHeight: 8.8,
     decks: [row(15, 2.4, 42, 0.33, -0.43), row(14, 4.7, 24, 0.32, -0.42), row(15, 7, 12, 0.33, -0.43), row(6, 9.5, 6, -0.16, -0.42)],
     crew: 850, maxSpeed: 9.9, turnRate: 0.108, reload: 33, ignition: 0.9, toughness: 2.1,
     weatherly: -2, oldRig: true, mastHeight: 62,
@@ -276,7 +278,7 @@ export const SPECS = {
   }),
   victory: ship({
     id: 'victory', rate: '104-gun ship of the line', year: 1805, length: 57, beam: 15.8, deckHeight: 8.8,
-    decks: [row(15, 2.4, 32, 0.33, -0.43), row(14, 4.7, 24, 0.32, -0.42), row(15, 7, 12, 0.33, -0.43), row(7, 9.5, 12, -0.12, -0.43), row(1, 9.5, 68, 0.3)],
+    decks: [row(15, 2.4, 32, 0.33, -0.43), row(14, 4.7, 24, 0.32, -0.42), row(15, 7, 12, 0.33, -0.43), row(7, 9.5, 12, -0.12, -0.43), { ...row(1, 9.5, 68, 0.3), carronade: true }],
     crew: 850, maxSpeed: 10.8, turnRate: 0.118, reload: 26, ignition: 0.25, toughness: 2.1, scatter: 0.9,
     mastHeight: 62,
   }),

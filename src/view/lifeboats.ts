@@ -33,7 +33,7 @@ export class Lifeboats {
   private shape() {
     return (this.geo ??= mergeGeometries([
       shipsBoat(8.5, 2.5, '#e0d6bd'),
-      ...[-2.4, -1.3, -0.2, 0.9, 2, 3].flatMap((z, i) => (i % 2 ? [-0.5, 0.5] : [0.1]).map((x) => figure().scale(0.9, 0.72, 0.9).translate(x, 0.5, z))),
+      ...[-2.4, -1.3, -0.2, 0.9, 2, 3].flatMap((z, i) => (i % 2 ? [-0.5, 0.5] : [0.1]).map((x) => figure().scale(1, 0.78, 1).translate(x, 0.3, z))),
     ]));
   }
 

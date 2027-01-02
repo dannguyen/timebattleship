@@ -3,8 +3,9 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp } from '../sim/math';
 import { halfWidth, tierCount, type ShipSpec } from '../sim/specs';
 import { lightGuns } from './deck';
+import { BRIDGE, BULWARK, CARRIAGE, HAMMOCKS, HATTED, RAIL, RATLINE, RISER, RUNG, WHEEL, WHEEL_HUB, anchorShank, gunSize, mastRadius, portSize, sideAt, steamBridge, sternLights, topSize, yardRadius } from './scale';
 import { fair, SPAR, box, lift, paint, sheer, spar, v, sternTop } from './shapes';
-import { quarterRail } from './walk';
+import { BODY, beat, breaks, capstan, cathead, deckAt, fifeRail, hatches, quarterRail, solids } from './walk';
 import type { Livery } from './shipModel';
 
 /* The small work on a ship: port lids, anchors, boats, rails, rigging and people. */
@@ -37,6 +38,9 @@ function surface(q: THREE.Vector3[][], color: string): Solid {
   return paint(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(p, 3)), color);
 }
 
+/** A flat strip facing +z, for work too fine to need an edge. */
+const slip = (w: number, h: number, x: number, y: number, z: number, color: string) => paint(new THREE.PlaneGeometry(w, h).translate(x, y, z), color);
+
 /** An open rowing boat with thwarts, keel at y = 0. */
 export function shipsBoat(length: number, beam: number, color: string): Solid {
   const n = 10;
@@ -55,17 +59,18 @@ export function shipsBoat(length: number, beam: number, color: string): Solid {
   const parts = [surface(outer, color), surface(inner, '#5f4329')];
   for (const t of [-0.6, -0.25, 0.1, 0.45]) parts.push(box(half(t) * 1.8, 0.1, 0.35, 0, 0.8, (t * length) / 2, '#c9a978'));
   // Oars stowed along the thwarts.
-  for (const x of [-0.25, 0.25]) parts.push(spar(v(x, 0.95, -length * 0.32), v(x, 0.95, length * 0.32), 0.06, 0.06, '#d8c094'));
-  return mergeGeometries(parts);
+  for (const x of [-0.25, 0.25]) parts.push(spar(v(x, 0.95, -length * 0.32), v(x, 0.95, length * 0.32), 0.04, 0.04, '#d8c094'));
+  // Small boats are shallower too.
+  return mergeGeometries(parts).scale(1, clamp(beam * 0.4, 0.62, 1.1), 1);
 }
 
 /** Shank, stock, ring and arms, hanging with the crown down. */
 function anchor(x: number, y: number, z: number, h: number): Solid[] {
   return [
-    spar(v(x, y, z), v(x, y + h, z), 0.16, 0.13, IRON),
-    spar(v(x, y + h * 0.9, z - h * 0.42), v(x, y + h * 0.9, z + h * 0.42), 0.17, 0.17, '#5d4630'),
-    spar(v(x, y, z), v(x, y + h * 0.32, z - h * 0.4), 0.17, 0.08, IRON),
-    spar(v(x, y, z), v(x, y + h * 0.32, z + h * 0.4), 0.17, 0.08, IRON),
+    spar(v(x, y, z), v(x, y + h, z), h * 0.024, h * 0.018, IRON),
+    spar(v(x, y + h * 0.9, z - h * 0.46), v(x, y + h * 0.9, z + h * 0.46), h * 0.035, h * 0.035, '#5d4630'),
+    spar(v(x, y, z), v(x, y + h * 0.22, z - h * 0.28), h * 0.026, h * 0.014, IRON),
+    spar(v(x, y, z), v(x, y + h * 0.22, z + h * 0.28), h * 0.026, h * 0.014, IRON),
   ];
 }
 
@@ -104,22 +109,28 @@ function timber(spec: ShipSpec, liv: Livery, lines: Lines): Solid[] {
   };
   moulding(1.25, 0.28, 0.14, liv.wale);
   moulding(d + 0.3, 0.16, 0.16, spec.steam ? liv.trim : GILT, -0.5, 0.47, 0.96);
-  moulding(d + 1.1, 0.14, 0.14, '#6b4a2c', -0.5, 0.47, 0.92);
+  moulding(d + BULWARK - 0.14, 0.14, 0.14, '#6b4a2c', -0.5, 0.47, 0.92);
 
   for (const deck of spec.decks.filter((k) => !k.pivot))
     for (let i = 0; i < deck.guns; i++) {
       const f = L * (deck.from + ((deck.to - deck.from) * i) / Math.max(1, deck.guns - 1));
       const y = lift(spec, deck.y, f);
       const open = deck.y > d;
+      const port = portSize(deck);
       for (const s of [1, -1]) {
         if (open) {
-          // Guns in the open stand on carriages with trucks.
-          const x = s * (hw(f) - 1.5);
-          parts.push(box(1.9, 0.45, 0.85, x, y - 0.4, -f, '#7d4028'), box(0.3, 0.35, 1.15, x - 0.6, y - 0.65, -f, IRON), box(0.3, 0.35, 1.15, x + 0.6, y - 0.65, -f, IRON));
+          // Guns in the open stand on carriages, whose trucks run on the deck.
+          const { length, breech } = gunSize(deck);
+          const x = s * (sideAt(spec, f, deck.y) - CARRIAGE.inside * length);
+          const long = CARRIAGE.long * length;
+          const axis = deck.y - d;
+          const wide = breech * 2 + 0.24;
+          parts.push(box(long, axis - 0.22, wide, x, y - axis / 2 + 0.06, -f, '#7d4028'));
+          for (const k of [-0.33, 0.33]) parts.push(box(0.34, 0.34, wide + 0.28, x + k * long, y - axis + 0.17, -f, IRON));
         } else {
           // Lids triced up, painted red inside.
           const lid = (dy: number, color: string) =>
-            paint(new THREE.BoxGeometry(0.95, 0.08, 1).translate(s * 0.48, dy, 0).rotateZ(s * 0.3).translate(s * (hw(f) + 0.06), y + 0.55, -f), color);
+            paint(new THREE.BoxGeometry(port.h, 0.08, port.w + 0.05).translate((s * port.h) / 2, dy, 0).rotateZ(s * 0.3).translate(s * (hw(f) + 0.06), y + port.h / 2 + 0.07, -f), color);
           parts.push(lid(0, liv.hull), lid(-0.08, PORT_RED));
         }
       }
@@ -141,23 +152,27 @@ function timber(spec: ShipSpec, liv: Livery, lines: Lines): Solid[] {
   const sw = hw(-z);
   const sy = sternTop(spec);
   const tiers = tierCount(spec) + (spec.castle > 3 ? 1 : 0);
+  const lights = sternLights(sw);
+  // A sloop's quarter galleries and lantern are smaller than a flagship's.
+  const small = clamp(L / 50, 0.65, 1);
   for (let t = 0; t < tiers; t++) {
     const y = sy - t * 2.2;
-    for (let i = -2; i <= 2; i++) {
-      const x = i * sw * 0.36;
-      parts.push(box(0.09, 1.34, 0.1, x, y, z + 0.18, liv.trim), box(sw * 0.28, 0.09, 0.1, x, y + 0.1, z + 0.18, liv.trim), box(0.16, 1.6, 0.16, x + sw * 0.18, y, z + 0.2, GILT));
+    for (const x of lights.at) {
+      // Small panes: three across and three up.
+      for (const k of [-1 / 6, 1 / 6]) parts.push(slip(0.045, lights.h, x + k * lights.w, y, z + 0.17, liv.trim), slip(lights.w, 0.045, x, y + k * lights.h, z + 0.17, liv.trim));
+      parts.push(box(0.13, 1.5, 0.16, x + lights.pitch / 2, y, z + 0.2, GILT));
     }
     parts.push(box(sw * 1.95, 0.16, 0.4, 0, y - 0.9, z + 0.2, GILT));
     for (const s of [1, -1]) {
       const x = s * (hw(-L * 0.455) + 0.35);
-      parts.push(box(1.1, 1.9, 3.4, x, y, L * 0.455, liv.hull), box(1.16, 0.95, 0.75, x, y + 0.1, L * 0.455 - 1, '#e8c87a'), box(1.16, 0.95, 0.75, x, y + 0.1, L * 0.455, '#e8c87a'), box(1.16, 0.95, 0.75, x, y + 0.1, L * 0.455 + 1, '#e8c87a'));
-      parts.push(box(1.35, 0.16, 3.7, x, y + 1, L * 0.455, GILT));
+      parts.push(box(1.1, 1.9, 3.4 * small, x, y, L * 0.455, liv.hull), ...[-small, 0, small].map((k) => box(1.16, 0.95, 0.72 * small, x, y + 0.1, L * 0.455 + k, '#e8c87a')));
+      parts.push(box(1.35, 0.16, 3.7 * small, x, y + 1, L * 0.455, GILT));
     }
   }
   const taff = at(-z) + 1.25;
   parts.push(box(sw * 1.7, 0.2, 0.35, 0, taff, z, GILT), box(sw * 0.9, 0.5, 0.25, 0, taff + 0.25, z + 0.05, liv.trim), ball(0.45, 0, taff + 0.6, z + 0.05, GILT));
   for (const x of tiers > 1 ? [-sw * 0.6, 0, sw * 0.6] : [0]) {
-    parts.push(spar(v(x, taff, z + 0.1), v(x, taff + 1.3, z + 0.9), 0.07, 0.07, IRON), drum(0.28, 0.8, x, taff + 1.7, z + 0.9, '#ffe2a0', 6, 0.42), drum(0.48, 0.3, x, taff + 2.2, z + 0.9, GILT, 6, 0.08));
+    parts.push(spar(v(x, taff, z + 0.1), v(x, taff + 1.3, z + 0.9), 0.07, 0.07, IRON), drum(0.28 * small, 0.8 * small, x, taff + 1.3 + 0.4 * small, z + 0.9, '#ffe2a0', 6, 0.42 * small), drum(0.48 * small, 0.3 * small, x, taff + 1.3 + 0.9 * small, z + 0.9, GILT, 6, 0.08));
   }
   parts.push(box(0.35, d * 0.75, 1.4, 0, d * 0.3, z + 0.75, liv.wale));
   parts.push(spar(v(0, taff - 0.5, z - 0.4), v(0, d + 14, z + 1), 0.13, 0.07));
@@ -181,47 +196,78 @@ function timber(spec: ShipSpec, liv: Livery, lines: Lines): Solid[] {
       const pts = [v(s * hw(L * 0.45), d - 0.4 - k * 1.1, -L * 0.45), v(s * 1.3, d - 0.9 - k * 0.8, -L * 0.5), v(s * 0.3, d + 0.7 - k * 0.5, -L * 0.54)];
       parts.push(spar(pts[0], pts[1], 0.16, 0.14, GILT), spar(pts[1], pts[2], 0.14, 0.1, GILT));
     }
-    const f = L * 0.415;
-    const cx = hw(f) + 1.4;
-    parts.push(spar(v(s * 1.2, at(f) + 0.9, -f), v(s * cx, at(f) + 1.3, -f - 1), 0.22, 0.2, '#5d4630'));
-    parts.push(...anchor(s * (hw(f - 2) + 0.45), d * 0.35, -f + 2, 3.6));
-    lines.seg(v(s * cx, at(f) + 1.2, -f - 1), v(s * (hw(f - 2) + 0.45), d * 0.35 + 3.6, -f + 2));
+    const { f, inner, outer: cx } = cathead(spec);
+    parts.push(spar(v(s * inner, at(f) + 0.9, -f), v(s * cx, at(f) + 1.3, -f - 1), 0.22, 0.2, '#5d4630'));
+    const shank = anchorShank(spec);
+    const ring = at(f) + 0.6;
+    parts.push(...anchor(s * (hw(f - 2) + 0.45), ring - shank, -f + 2, shank));
+    lines.seg(v(s * cx, at(f) + 1.2, -f - 1), v(s * (hw(f - 2) + 0.45), ring, -f + 2));
   }
   parts.push(drum(0.5, 1.7, 0, d + 1.5, -L * 0.54, GILT, 8, 0.28), ball(0.36, 0, d + 2.6, -L * 0.542, '#e8c9a0'), ball(0.38, 0, d + 2.8, -L * 0.538, GILT));
 
   // Gratings over the hatches, with shot racked round the coamings.
-  for (const f of spec.steam ? [L * 0.18] : [L * 0.18, L * 0.08, -L * 0.14]) {
-    const y = at(f) + 0.46;
-    for (let i = -3; i <= 3; i++) parts.push(box(0.09, 0.08, 2.4, i * 0.42, y, -f, '#c8a878'), box(2.8, 0.08, 0.09, 0, y, -f + i * 0.36, '#c8a878'));
-    for (let i = 0; i < 6; i++) for (const s of [1, -1]) parts.push(paint(new THREE.IcosahedronGeometry(0.15, 0).translate(s * 1.65, at(f) + 0.2, -f - 1 + i * 0.4), IRON));
+  const ball0 = Math.max(...spec.decks.map((k) => gunSize(k).bore)) / 2;
+  for (const { f, half } of hatches(spec)) {
+    const y = at(f) + 0.44;
+    const batten = (w: number, l: number, x: number, up: number, z: number, color: string) => parts.push(slip(w, l, 0, 0, 0, color).rotateX(-Math.PI / 2).translate(x, y + up, z));
+    const open = half * 2 - 0.3;
+    const rows = Math.floor(open / 0.31);
+    batten(2.7, open, 0, 0, -f, '#17110c');
+    for (let i = -8; i <= 8; i++) batten(0.07, open, i * 0.16, 0.015, -f, '#c8a878');
+    for (let i = -rows; i <= rows; i++) batten(2.7, 0.07, 0, 0.02, -f + i * 0.155, '#c8a878');
+    for (let i = 0; i < 6; i++) for (const s of [1, -1]) parts.push(paint(new THREE.IcosahedronGeometry(ball0, 0).translate(s * (1.5 + ball0), at(f) + ball0, -f - 0.6 + i * 0.24), IRON));
   }
+  // Pivot guns ride on a slide.
+  for (const k of spec.decks.filter((q) => q.pivot))
+    for (let i = 0; i < k.guns; i++) {
+      const f = L * (k.from + ((k.to - k.from) * i) / Math.max(1, k.guns - 1));
+      const axis = k.y - d;
+      parts.push(box(3.8, 0.35, 0.9, 0, at(f) + 0.5, -f, '#5d4630'), box(1.9, axis - 0.75, 0.95, 0, at(f) + 0.65 + (axis - 0.75) / 2, -f, '#7d4028'));
+    }
   // Capstan, galley chimney, belfry, wheel, binnacle and skylight.
-  const cap = -L * 0.19;
+  const cap = capstan(spec);
   parts.push(drum(0.75, 1, 0, at(cap) + 0.5, -cap, '#7a5632', 10, 0.5), drum(0.85, 0.28, 0, at(cap) + 1.1, -cap, '#5d4630', 10));
   for (let i = 0; i < 3; i++) parts.push(box(4.4, 0.12, 0.14, 0, at(cap) + 1.1, 0, '#c8a878').rotateY((i * Math.PI) / 3).translate(0, 0, -cap));
   const gal = L * 0.255;
-  parts.push(box(0.8, 1.3, 0.8, 1.1, at(gal) + 0.65, -gal, IRON), box(0.9, 0.35, 1.3, 1.1, at(gal) + 1.45, -gal - 0.2, IRON));
+  parts.push(box(0.8, 1.9, 0.8, 1.1, at(gal) + 0.35, -gal, IRON), box(0.9, 0.35, 1.3, 1.1, at(gal) + 1.45, -gal - 0.2, IRON));
   const bf = L * 0.325;
-  for (const s of [-0.7, 0.7]) parts.push(box(0.18, 2, 0.18, s, at(bf) + 1, -bf, liv.trim));
-  parts.push(box(2, 0.2, 1, 0, at(bf) + 2.1, -bf, GILT), drum(0.34, 0.5, 0, at(bf) + 1.6, -bf, '#d9a93c', 8, 0.16));
+  for (const s of [-0.7, 0.7]) parts.push(box(0.18, 2.5, 0.18, s, at(bf) + 0.75, -bf, liv.trim));
+  parts.push(box(2, 0.2, 1, 0, at(bf) + 2.1, -bf, GILT), drum(0.22, 0.38, 0, at(bf) + 1.75, -bf, '#d9a93c', 8, 0.1));
   const wf = -L * 0.34;
-  parts.push(paint(new THREE.TorusGeometry(0.75, 0.08, 5, 14).translate(0, at(wf) + 1.15, -wf - 0.3), '#6b4322'));
-  for (let i = 0; i < 4; i++) parts.push(box(0.07, 2, 0.07, 0, 0, 0, '#6b4322').rotateZ((i * Math.PI) / 4).translate(0, at(wf) + 1.15, -wf - 0.3));
+  parts.push(paint(new THREE.TorusGeometry(WHEEL * 0.36, 0.05, 5, 14).translate(0, at(wf) + WHEEL_HUB, -wf - 0.3), '#6b4322'));
+  for (let i = 0; i < 4; i++) parts.push(box(0.05, WHEEL, 0.05, 0, 0, 0, '#6b4322').rotateZ((i * Math.PI) / 4).translate(0, at(wf) + WHEEL_HUB, -wf - 0.3));
   parts.push(box(0.7, 1.1, 0.5, 0, at(wf) + 0.55, -wf - 1.9, '#7a5632'), box(0.4, 0.25, 0.3, 0, at(wf) + 1.2, -wf - 1.9, GILT));
   const sk = -L * 0.43;
   parts.push(box(2.2, 0.6, 2.4, 0, at(sk) + 0.3, -sk, '#7a5632'), box(1.9, 0.12, 2.1, 0, at(sk) + 0.64, -sk, '#b9cdd0'), box(0.1, 0.16, 2.2, 0, at(sk) + 0.68, -sk, '#7a5632'));
 
   // Hammocks stowed in the nettings along the waist, as a breastwork.
-  for (let f = -L * 0.17; f < L * 0.26; f += 1.15)
-    for (const s of [1, -1]) parts.push(box(0.5, 0.55, 0.95, s * (hw(f) * 0.92 - 0.05), at(f) + 1.45, -f, '#d9cfb4'));
+  for (let f = -L * 0.17; f < L * 0.26; f += 0.55)
+    for (const s of [1, -1]) parts.push(box(0.42, 0.34, 0.48, s * (hw(f) * 0.92 - 0.05), at(f) + HAMMOCKS - 0.17, -f, '#d9cfb4'));
   // Quarterdeck rail, with posts, and a way up at each side.
   const qd = -L * 0.215;
   const wide = quarterRail(spec);
-  parts.push(box(wide * 2, 0.14, 0.2, 0, at(-L * 0.24) + 1.25, -qd, GILT));
-  for (let i = -4; i <= 4; i++) parts.push(box(0.14, 1.2, 0.14, (i / 4) * wide, at(-L * 0.24) + 0.65, -qd, liv.trim));
+  const upper = at(-L * 0.24);
+  const foot = deckAt(spec, qd);
+  parts.push(box(wide * 2, 0.1, 0.16, 0, upper + RAIL - 0.05, -qd, GILT));
+  for (let i = -4; i <= 4; i++) parts.push(box(0.1, upper + RAIL - foot, 0.1, (i / 4) * wide, (upper + RAIL + foot) / 2, -qd, liv.trim));
+  // The break of the deck under it, and steps either side.
+  const bulkhead = -L * 0.2;
+  parts.push(box(wide * 2, upper - deckAt(spec, bulkhead), 0.12, 0, (upper + deckAt(spec, bulkhead)) / 2, -bulkhead, liv.trim));
+  for (const { low, high: end } of breaks(spec)) {
+    // The deck is laid in straight lengths, so a rise runs on to the end of one.
+    const high = (Math.sign(end) * Math.ceil((Math.abs(end) / L) * 44 - 1e-6) * L) / 44;
+    const n = Math.max(2, Math.round((deckAt(spec, high) - deckAt(spec, low)) / RISER));
+    const tread = (high - low) / n;
+    const inner = low === bulkhead ? wide : 0;
+    for (let i = 0; i < n; i++) {
+      const f = low + (i + 0.5) * tread;
+      const outer = Math.min(hw(f - tread / 2), hw(f + tread / 2)) * 0.92;
+      for (const s of inner ? [1, -1] : [0]) parts.push(box(s ? outer - inner : outer * 2, RISER, Math.abs(tread), (s * (outer + inner)) / 2, deckAt(spec, f + tread / 2) + 0.01 - RISER / 2, -f, '#a5854f'));
+    }
+  }
 
   if (spec.steam) {
-    const { funnelF: u, wheelF, wheelR } = spec.steam;
+    const { funnelF: u, wheelF } = spec.steam;
     for (const y of [3.5, 7, 10]) parts.push(drum(1.42, 0.16, 0, d + y, -u, '#3a3c40', 16));
     parts.push(spar(v(0, d, -u + 1.7), v(0, d + 11, -u + 1.7), 0.24, 0.24, '#b0703a'));
     for (const [x, q] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) lines.seg(v(x * 1.2, d + 10, -u + q), v(x * B * 0.42, d + 1, -u + q * 6));
@@ -238,10 +284,10 @@ function timber(spec: ShipSpec, liv: Livery, lines: Lines): Solid[] {
       }
     }
     // Rail along the bridge between the paddle boxes.
-    const y = Math.max(d + 2.2, wheelR + 1.9);
+    const y = steamBridge(spec);
     for (const q of [-0.85, 0.85]) {
-      parts.push(box(B + 4, 0.08, 0.08, 0, y + 1.1, -wheelF + q, GILT));
-      for (let i = -5; i <= 5; i++) parts.push(box(0.08, 1.1, 0.08, (i / 5) * (B / 2 + 1.9), y + 0.55, -wheelF + q, '#e8e0cc'));
+      parts.push(box(B + 4, 0.08, 0.08, 0, y + RAIL, -wheelF + q, GILT));
+      for (let i = -5; i <= 5; i++) parts.push(box(0.08, RAIL, 0.08, (i / 5) * (B / 2 + 1.9), y + RAIL / 2, -wheelF + q, '#e8e0cc'));
     }
   }
   return parts;
@@ -277,7 +323,7 @@ function raft(spec: ShipSpec, liv: Livery, lines: Lines): Solid[] {
   // Ladder up the turret, hatches and sight holes in its roof, which sit still enough to pass as it turns.
   const t = turrets[0];
   const back = -t.f + t.radius + 0.12;
-  for (let i = 0; i < 6; i++) parts.push(box(0.7, 0.07, 0.1, 0, d + 0.4 + i * 0.42, back, '#6d7276'));
+  for (let y = RUNG; y < t.height; y += RUNG) parts.push(box(0.45, 0.04, 0.1, 0, d + y, back, '#6d7276'));
   // A launch on the after deck, and its tow.
   parts.push(shipsBoat(6.5, 1.8, '#d9d2be').translate(-3, d + 0.15, L * 0.34));
   lines.path(v(0, d + 8, L * 0.45), v(0, d + 0.2, L * 0.38));
@@ -327,7 +373,7 @@ function steel(spec: ShipSpec, liv: Livery, lines: Lines): Solid[] {
   for (const { f, s: x } of lightGuns(spec)) {
     const s = Math.sign(x);
     parts.push(drum(1.7, 0.95, x, top(f) + 0.45, -f, liv.trim, 14), drum(1.45, 0.1, x, top(f) + 0.95, -f, SEAM, 14), box(1.5, 0.8, 0.15, x + s * 0.5, top(f) + 1.3, -f, liv.hull).rotateY(0));
-    for (const q of [-0.35, 0, 0.35]) parts.push(spar(v(x, top(f) + 1.2, -f + q), v(x + s * 2.3, top(f) + 2.6, -f + q), 0.1, 0.07, DARK));
+    for (const q of [-0.35, 0, 0.35]) parts.push(spar(v(x, top(f) + 1.2, -f + q), v(x + s * 1.5, top(f) + 2.1, -f + q), 0.06, 0.04, DARK));
   }
 
   // Foredeck and quarterdeck: capstans, bollards, hatches, vents, anchors and the crest.
@@ -360,7 +406,7 @@ function steel(spec: ShipSpec, liv: Livery, lines: Lines): Solid[] {
     parts.push(spar(v(0, d + 27, -4), v(s * 9, d + 29, -2), 0.16, 0.1, liv.hull));
     for (const q of [4, 6, 8]) lines.seg(v(s * q, d + 27.4 + q * 0.2, -3), v(s * (q - 1), d + 4, 1));
     // Bridge wings.
-    parts.push(box(5, 0.25, 2.6, s * 6.4, d + 14, -8, liv.trim), box(5, 1, 0.12, s * 6.4, d + 14.6, -9.3, liv.hull));
+    parts.push(box(BRIDGE.wing - 5, 0.25, 2.6, s * (BRIDGE.wing + 5) / 2, d + BRIDGE.floor - 0.125, -BRIDGE.f, liv.trim), box(BRIDGE.wing - 6, 1.1, 0.12, s * (BRIDGE.wing + 6) / 2, d + BRIDGE.floor + 0.55, -BRIDGE.f - 1.3, liv.hull));
   }
   // Superstructure doors, windows and ladders.
   for (const s of [1, -1]) {
@@ -413,24 +459,30 @@ export function mastDetail(spec: ShipSpec, i: number, yards: { y: number; half: 
   const lateen = spec.rig === 'lateen' || (spec.castle > 0 && i === 2);
   const solid: Solid[] = [];
   const lines = new Lines();
+  const r = mastRadius(m.height);
+  const { breadth, length } = topSize(H);
   const reach = H * (lateen ? 0.7 : 0.44);
-  for (let y = 1; y < reach; y += 1.9) solid.push(drum(0.66 - (0.14 * y) / reach, 0.22, 0, y, (0.3 * y) / reach, '#2b2622', 8));
+  for (let y = 1; y < reach; y += 1.9) solid.push(drum(r * (1.1 - (0.23 * y) / reach), 0.2, 0, y, (0.3 * y) / reach, '#2b2622', 8));
   // Fife rail and coiled rope round the foot.
-  for (const [x, z, w, l] of [[0, 1.3, 2.8, 0.2], [0, -1.3, 2.8, 0.2]]) solid.push(box(w, 0.16, l, x, -1.3, z, '#7a5632'), box(0.16, 1, 0.16, x - 1.3, -1.9, z, '#7a5632'), box(0.16, 1, 0.16, x + 1.3, -1.9, z, '#7a5632'));
-  for (const x of [-0.9, 0, 0.9]) solid.push(paint(new THREE.TorusGeometry(0.28, 0.09, 4, 9).rotateX(Math.PI / 2).translate(x, -1.5, 1.5), '#cdb88a'));
+  const deck = sheer(spec, m.f) - 2.4;
+  if (fifeRail(spec, m.f)) {
+    for (const z of [-1.3, 1.3]) solid.push(box(2.8, 0.12, 0.2, 0, deck + 1, z, '#7a5632'), box(0.16, 1, 0.16, -1.3, deck + 0.5, z, '#7a5632'), box(0.16, 1, 0.16, 1.3, deck + 0.5, z, '#7a5632'));
+    for (const x of [-0.9, 0, 0.9]) solid.push(paint(new THREE.TorusGeometry(0.22, 0.06, 4, 9).translate(x, deck + 0.75, 1.45), '#cdb88a'));
+  }
   if (!lateen) {
     // The fighting top: planked edge, rail and trestles. Crosstrees above.
     const y = H * 0.47;
-    for (const x of [-1.3, 1.3]) solid.push(box(0.14, 0.8, 0.14, x, y + 0.55, 0.9, SPAR), box(0.2, 0.3, 2.6, x * 0.35, y - 0.25, 0, '#4a3624'));
-    solid.push(box(2.8, 0.14, 0.14, 0, y + 1, 0.9, SPAR), box(3, 0.14, 2.2, 0, y - 0.12, 0, '#4a3624'));
-    for (const z of [-0.5, 0.5]) solid.push(box(2.6, 0.12, 0.14, 0, H * 0.765, z, '#4a3624'));
+    const aft = length * 0.46;
+    for (const s of [-1, 1]) solid.push(box(0.1, 0.85, 0.1, s * breadth * 0.47, y + 0.52, aft, SPAR), box(0.2, 0.3, length * 1.2, s * r * 1.05, y - 0.25, 0, '#4a3624'));
+    solid.push(box(breadth, 0.1, 0.1, 0, y + 0.95, aft, SPAR), box(breadth * 1.05, 0.12, length * 1.07, 0, y - 0.12, 0, '#4a3624'));
+    for (const s of [-1, 1]) solid.push(box(breadth * 0.7, 0.1, 0.1, 0, H * 0.765, s * length * 0.2, '#4a3624'));
     solid.push(ball(0.22, 0, H - 2.35, 0.3, GILT));
   }
   const top = (y: number) => v(0, y, 0);
   for (const s of [1, -1]) {
     const foot = (n: number) => v(s * halfWidth(spec, m.f - 2), -1.4, 0.4 + n * 1.1);
     // Ratlines: rungs from the foremost lower shroud to the third.
-    const rungs = Math.floor((H * 0.47) / 0.95);
+    const rungs = Math.floor((H * 0.47) / RATLINE);
     for (let k = 1; k < rungs; k++) {
       const t = k / rungs;
       lines.seg(foot(0).lerp(top(H * 0.47), t), foot(2).lerp(top(H * 0.47), t));
@@ -438,9 +490,10 @@ export function mastDetail(spec: ShipSpec, i: number, yards: { y: number; half: 
     // Two more shrouds, and topmast rigging spread by the top.
     for (const n of [0.5, 1.5]) lines.seg(foot(n), top(H * 0.47));
     if (!lateen) {
-      const spread = (z: number) => v(s * 1.4, H * 0.47, z);
-      for (const z of [-0.8, 0, 0.8]) lines.seg(spread(z), top(H * 0.76));
-      for (let k = 1; k < 9; k++) lines.seg(spread(-0.8).lerp(top(H * 0.76), k / 9), spread(0.8).lerp(top(H * 0.76), k / 9));
+      const spread = (z: number) => v((s * breadth) / 2, H * 0.47, z * length);
+      for (const z of [-0.4, 0, 0.4]) lines.seg(spread(z), top(H * 0.76));
+      const steps = Math.floor((H * 0.29) / RATLINE);
+      for (let k = 1; k < steps; k++) lines.seg(spread(-0.4).lerp(top(H * 0.76), k / steps), spread(0.4).lerp(top(H * 0.76), k / steps));
       for (const n of [5, 6]) lines.seg(foot(n), top(H * 0.95));
     }
   }
@@ -449,12 +502,13 @@ export function mastDetail(spec: ShipSpec, i: number, yards: { y: number; half: 
   if (!lateen && !(i === 2 && spec.barque))
     for (const { y, half, sail } of yards)
       for (const s of [1, -1]) {
+        const thick = yardRadius(half * 2, sail);
         // Lifts, footropes with stirrups, irons, and studdingsail booms on the lower yards.
         ropes.seg(v(s * half * 0.96, y, -0.8), v(0, y + half * 0.42, -0.1));
         ropes.path(v(s * half * 0.97, y, -0.75), v(s * half * 0.7, y - 0.85, -0.6), v(s * half * 0.35, y - 0.95, -0.6), v(0, y - 0.4, -0.6));
         for (const q of [0.7, 0.35]) ropes.seg(v(s * half * q, y, -0.8), v(s * half * q, y - 0.9, -0.6));
-        spars.push(box(0.16, 0.42, 0.42, s * half * 0.9, y, -0.8, '#2b2622'), box(0.16, 0.5, 0.5, s * half * 0.5, y, -0.8, '#2b2622'));
-        if (sail < 2) spars.push(spar(v(s * half * 0.45, y + 0.32, -1), v(s * half * 1.06, y + 0.32, -1), 0.1, 0.07, '#b98a55'));
+        spars.push(box(0.12, thick * 1.3, thick * 1.3, s * half * 0.9, y, -0.8, '#2b2622'), box(0.12, thick * 1.8, thick * 1.8, s * half * 0.5, y, -0.8, '#2b2622'));
+        if (sail < 2) spars.push(spar(v(s * half * 0.45, y + thick + 0.1, -1), v(s * half * 1.06, y + thick + 0.1, -1), half * 0.0045, half * 0.003, '#b98a55'));
       }
   return { solid: mergeGeometries(solid), lines: lines.build(), yardSolid: spars.length ? mergeGeometries(spars) : null, yardLines: ropes.build() };
 }
@@ -488,33 +542,38 @@ export function sailMap(): THREE.Texture {
   return canvasMap;
 }
 
-/** A sailor, slightly larger than life so he can be seen. */
+/** A sailor, his hat included. */
 export function figure(): Solid {
-  return mergeGeometries([box(0.44, 0.95, 0.34, 0, 0.48, 0, '#d8d2c2'), box(0.66, 0.85, 0.42, 0, 1.35, 0, '#ffffff'), paint(new THREE.IcosahedronGeometry(0.27, 1).translate(0, 2.02, 0), '#d8a47c'), box(0.5, 0.16, 0.5, 0, 2.24, 0, '#3a3530')]);
+  return mergeGeometries([box(0.44, 0.95, 0.34, 0, 0.48, 0, '#d8d2c2'), box(0.66, 0.85, 0.42, 0, 1.35, 0, '#ffffff'), paint(new THREE.IcosahedronGeometry(0.27, 1).translate(0, 2.02, 0), '#d8a47c'), box(0.5, 0.16, 0.5, 0, 2.24, 0, '#3a3530')]).scale(...(Array(3).fill(HATTED / 2.32) as [number, number, number]));
 }
 
 /** Where the hands on deck stand: x, y, z and which way they face. In no order, so losses fall everywhere. */
 export function crewSpots(spec: ShipSpec): [number, number, number, number][] {
-  const { length: L, deckHeight: d, form } = spec;
+  const { length: L, form } = spec;
   const spots: [number, number, number, number][] = [];
   const r = Math.random;
-  if (form === 'raft') return [[-1.5, d, L * 0.3, 0.4], [2, d, L * 0.22, 2], [0.8, d + spec.turrets[0].height + 0.1, -spec.turrets[0].f + 0.8, 0], [-3, d, -L * 0.2, 1], [1, d, L * 0.4, 3]];
+  const on = (x: number, f: number, turn: number) => spots.push([x, deckAt(spec, f), -f, turn]);
+  if (form === 'raft') {
+    for (const [x, f, turn] of [[-1.5, -0.3, 0.4], [1.2, -0.22, 2], [-3, 0.2, 1], [1, -0.4, 3]]) on(x, f * L, turn);
+    const t = spec.turrets[0];
+    spots.push([0.8, spec.deckHeight + t.height + 0.09, -t.f + 0.8, 0]);
+    return spots;
+  }
   const n = form === 'steel' ? 90 : Math.round(clamp(spec.crew / 8, 12, 70));
-  for (let tries = 0; spots.length < n && tries < 2000; tries++) {
+  const things = solids(spec);
+  const room = BODY * 0.8;
+  for (let tries = 0; spots.length < n && tries < 4000; tries++) {
     const f = L * (r() * 0.84 - 0.42);
     const w = halfWidth(spec, f) * 0.84;
     const x = (r() * 2 - 1) * w;
-    if (form === 'steel') {
-      const t = f / (L / 2);
-      if (spec.turrets.some((k) => Math.hypot(x, f - k.f) < k.radius * 1.4) || spec.secondary.some((k) => Math.hypot(x - k.s, f - k.f) < k.radius + 0.6)) continue;
-      if (f > -50 && f < 34 && Math.abs(x) < 10.2) continue;
-      spots.push([x, d + (t > 0 ? 3.4 * Math.pow(t, 2.2) : 0.5 * t * t), -f, r() * 6.3]);
-      continue;
+    // Keep off the fittings, the gratings and the steps, and leave the captain his side of the quarterdeck.
+    if (things.some((o) => Math.hypot(Math.max(0, Math.abs(f - o.f) - o.hf), Math.max(0, Math.abs(x - o.s) - o.hs)) < o.r + room)) continue;
+    if (form === 'timber') {
+      if (hatches(spec).some((h) => Math.abs(f - h.f) < h.half + room && Math.abs(x) < 1.6 + room)) continue;
+      if (Math.abs(deckAt(spec, f + 0.3) - deckAt(spec, f - 0.3)) > 0.12) continue;
+      if (!spec.steam && Math.abs(f - beat(spec).f) < 2) continue;
     }
-    // Keep off the boats, hatches and masts.
-    if ((f > L * 0.03 && f < L * 0.22 && Math.abs(x) < 2.9) || spec.masts.some((m) => Math.hypot(x, f - m.f) < 1.3)) continue;
-    if (spec.steam && Math.hypot(x, f - spec.steam.funnelF) < 2) continue;
-    spots.push([x, d + sheer(spec, f), -f, Math.abs(x) > w * 0.5 ? (x > 0 ? -Math.PI / 2 : Math.PI / 2) : r() * 6.3]);
+    on(x, f, form === 'timber' && Math.abs(x) > w * 0.5 ? (x > 0 ? -Math.PI / 2 : Math.PI / 2) : r() * 6.3);
   }
   return spots;
 }

@@ -3,17 +3,16 @@ import { AMMO, TUNING, type AmmoId } from '../sim/config';
 import type { Solution } from '../sim/gunnery';
 import { bearing, clamp, forward, starboard, wrap } from '../sim/math';
 import { longArm, maxRange, type Ship, type Side } from '../sim/ship';
-import { halfWidth, type Era } from '../sim/specs';
+import { type Era } from '../sim/specs';
 import type { World, WorldEvent } from '../sim/world';
 import { PLUNGE } from '../sim/death';
 import { Lifeboats } from './lifeboats';
 import { Debris } from './debris';
 import { Ocean } from './ocean';
 import { Particles } from './particles';
-import { sheer } from './shapes';
 import { HAZE, makeSky } from './sky';
 import { ShipModel, type Livery } from './shipModel';
-import { BODY, Walk } from './walk';
+import { BODY, Walk, helm } from './walk';
 import type { Sound } from './audio';
 
 /** By era, then by team. Ochre, varnish and painted upperworks give way to black with gun-deck stripes. */
@@ -734,7 +733,8 @@ export class Scene {
       // Walking stops when her back breaks, as the deck is no longer where it was.
       if (subject.death?.split != null) this.setWalking(false, subject);
       const w = this.walk;
-      const from = w ? new THREE.Vector3(w.s, w.eye + (this.calm ? 0 : w.bob * (cam.fov / WIDE)), -w.f) : perch(subject, yaw - subject.heading);
+      const stand = helm(subject.spec, yaw - subject.heading);
+      const from = w ? new THREE.Vector3(w.s, w.eye + (this.calm ? 0 : w.bob * (cam.fov / WIDE)), -w.f) : new THREE.Vector3(stand.s, stand.y, -stand.f);
       cam.position.copy(from).applyMatrix4(root.matrixWorld);
       // Near enough that the corners of the picture can't cut into what you're standing against.
       const t = Math.tan((cam.fov * Math.PI) / 360);
@@ -875,17 +875,6 @@ export class Scene {
     this.renderer.render(this.scene, this.camera);
   }
 
-}
-
-/** Where you stand on your own ship, in her own axes, looking this far round from the bow. You walk to the rail you look over. */
-function perch({ spec }: Ship, rel: number) {
-  const [s, c] = [Math.sin(rel), Math.cos(rel)];
-  // Round the bridge, a third of the way up the tower.
-  // Looking aft, you lean out over one wing of it or the other, clear of the funnel.
-  if (spec.form === 'steel') return new THREE.Vector3(c > 0 ? s * 15 : clamp(s * 5, -1, 1) * 15, 22, -(6 + Math.max(0, c) * 18));
-  if (spec.form === 'raft') return new THREE.Vector3(s * 1.6, spec.deckHeight + spec.turrets[0].height + 2.5, -(spec.turrets[0].f + c * 1.6));
-  const f = -0.2 * spec.length + c * 2.5;
-  return new THREE.Vector3(s * halfWidth(spec, f) * 0.7, spec.deckHeight + sheer(spec, f) + 2.9, -f);
 }
 
 /** How much bigger than a shell gun's its flash, splash and burst should look. */

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { Rng } from '../src/sim/math';
 import { SPECS, halfWidth, type ShipSpec } from '../src/sim/specs';
-import { BODY, EYE, Walk, deckAt, ends, rail, solids } from '../src/view/walk';
+import { EYE } from '../src/view/scale';
+import { BODY, Walk, deckAt, ends, rail, solids } from '../src/view/walk';
 
 const GRID = 0.2;
 

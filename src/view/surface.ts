@@ -1,4 +1,10 @@
 import * as THREE from 'three';
+import { DECK_PLANK, SIDE_PLANK } from './scale';
+
+/** Wooden decks are this colour, which is how the surface knows to lay planks on them. */
+export const DECK = '#b59768';
+const deckRgb = new THREE.Color(DECK).toArray().map((n) => n.toFixed(4)).join(', ');
+const metres = (n: number) => n.toFixed(3);
 
 export const NOISE = /* glsl */ `
   float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -36,9 +42,16 @@ export function weathered(kind: 'timber' | 'metal') {
           float grain = vnoise(vec2(along * 0.6, across * 13.0)) * 0.65 + vnoise(vec2(along * 2.3, across * 31.0)) * 0.35 - 0.5;
           diffuseColor.rgb *= 1.0 + broad * 0.26 + grain * 0.42 * near;
           // Where one plank butts against the next.
-          float row = floor(across / 0.42);
+          bool laid = flatTop && distance(vColor.rgb, vec3(${deckRgb})) < 0.01;
+          float plank = laid ? ${metres(DECK_PLANK)} : ${metres(SIDE_PLANK)};
+          float row = floor(across / plank);
           float butt = abs(fract(along / 6.5 + hash(vec2(row, 2.0))) - 0.5) * 6.5;
           diffuseColor.rgb *= 1.0 - 0.45 * (1.0 - smoothstep(0.02, 0.05 + fwidth(along), butt)) * near;
+          if (laid) {
+            float fine = 1.0 - smoothstep(0.15, 0.6, fwidth(across / plank));
+            diffuseColor.rgb *= 1.0 + (hash(vec2(row, floor(along / 6.5 + hash(vec2(row, 2.0))))) - 0.5) * 0.2 * fine;
+            diffuseColor.rgb *= 1.0 - 0.45 * fine * smoothstep(0.86, 0.96, abs(fract(across / plank) - 0.5) * 2.0);
+          }
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.55, 0.52, 0.47), grime * 0.7);
         #else
           float near = 1.0 - smoothstep(0.1, 0.5, fwidth(along));
