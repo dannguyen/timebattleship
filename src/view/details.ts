@@ -249,7 +249,7 @@ function timber(spec: ShipSpec, liv: Livery, lines: Lines): Solid[] {
   const upper = at(-L * 0.24);
   const foot = deckAt(spec, qd);
   parts.push(box(wide * 2, 0.1, 0.16, 0, upper + RAIL - 0.05, -qd, GILT));
-  for (let i = -4; i <= 4; i++) parts.push(box(0.1, upper + RAIL - foot, 0.1, (i / 4) * wide, (upper + RAIL + foot) / 2, -qd, liv.trim));
+  for (let i = -4; i <= 4; i++) parts.push(box(0.1, upper + RAIL - 0.05 - foot, 0.1, (i / 4) * (wide - 0.06), (upper + RAIL - 0.05 + foot) / 2, -qd, liv.trim));
   // The break of the deck under it, and steps either side.
   const bulkhead = -L * 0.2;
   parts.push(box(wide * 2, upper - deckAt(spec, bulkhead), 0.12, 0, (upper + deckAt(spec, bulkhead)) / 2, -bulkhead, liv.trim));
@@ -262,7 +262,7 @@ function timber(spec: ShipSpec, liv: Livery, lines: Lines): Solid[] {
     for (let i = 0; i < n; i++) {
       const f = low + (i + 0.5) * tread;
       const outer = Math.min(hw(f - tread / 2), hw(f + tread / 2)) * 0.92;
-      for (const s of inner ? [1, -1] : [0]) parts.push(box(s ? outer - inner : outer * 2, RISER, Math.abs(tread), (s * (outer + inner)) / 2, deckAt(spec, f + tread / 2) + 0.01 - RISER / 2, -f, '#a5854f'));
+      for (const s of inner ? [1, -1] : [0]) parts.push(box(s ? outer - inner : outer * 2, RISER, Math.abs(tread), (s * (outer + inner)) / 2, deckAt(spec, f + tread / 2) + 0.01 - RISER / 2, -f, i % 2 ? '#9c8a68' : '#a18d69'));
     }
   }
 
