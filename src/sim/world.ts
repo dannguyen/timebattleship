@@ -5,10 +5,12 @@ import { dropMast, showerShip, strikeShip, strikeTorpedo, toLocal, type HitResul
 import { launch, orderFire, serveGuns, serveSecondary, tubesBear, tubesReady, type Shot, type Torpedo } from './gunnery';
 import { Rng, clamp, forward, starboard, wrap } from './math';
 import { pressure, sailShip, workShip, type Ship, type Side, type Wind } from './ship';
+import { SmallArms, type Musketry } from './smallarms';
 import { halfWidth } from './specs';
 
 export type WorldEvent =
   | { type: 'gun'; ship: Ship; side: Side; x: number; y: number; z: number; bearing: number; gun: number; weight: number }
+  | Musketry
   | { type: 'splash'; x: number; z: number; big: boolean; weight: number }
   | { type: 'airburst'; x: number; y: number; z: number }
   | { type: 'hit'; ship: Ship; by: number; weight: number; x: number; y: number; z: number; result: HitResult }
@@ -51,10 +53,12 @@ export class World {
   lastGun: number | null = null;
   wind: Wind;
   readonly rng: Rng;
+  readonly smallArms: SmallArms;
   private windBase: Wind;
 
   constructor(seed: number) {
     this.rng = new Rng(seed);
+    this.smallArms = new SmallArms(seed);
     this.windBase = { from: this.rng.range(-Math.PI, Math.PI), strength: this.rng.range(0.9, 1.15) };
     this.wind = { ...this.windBase };
   }
@@ -130,6 +134,7 @@ export class World {
       this.events.push({ type: 'launch', ship, n: fish.length });
     }
     this.letOff(ship, dt);
+    this.smallArms.serve(this, ship, dt);
     if (!ship.secondary.length) return;
     serveSecondary(ship, this.enemiesOf(ship), (at) => !friendInTheWay(this, ship, at), dt, this.rng, (shots, bearing) => {
       this.shots.push(...shots);

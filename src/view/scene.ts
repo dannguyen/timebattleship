@@ -4,6 +4,7 @@ import type { Solution } from '../sim/gunnery';
 import { bearing, clamp, forward, starboard, wrap } from '../sim/math';
 import { longArm, maxRange, type Ship, type Side } from '../sim/ship';
 import { type Era } from '../sim/specs';
+import type { Musketry } from '../sim/smallarms';
 import type { World, WorldEvent } from '../sim/world';
 import { PLUNGE } from '../sim/death';
 import { Lifeboats } from './lifeboats';
@@ -58,6 +59,8 @@ const MAX_SHOTS = 4000;
 export type View = 'map' | 'deck' | 'close';
 
 const WIDE = 64;
+/** Most ships whose people are drawn in motion. */
+const LIVELY = 6;
 
 export class Scene {
   readonly renderer: THREE.WebGLRenderer;
@@ -77,6 +80,8 @@ export class Scene {
   private foam = new Particles({ capacity: 7000, ragged: 1.1, order: 1, flat: true });
   private spray = new Particles({ capacity: 5000, ragged: 0.5, order: 4 });
   private flash = new Particles({ capacity: 3000, ragged: 0.4, order: 6, additive: true });
+  /** Powder smoke from muskets, kept apart because it is close to you, and so as not to crowd out the guns'. */
+  private wisps = new Particles({ capacity: 1800, ragged: 0.8, order: 5 });
   private debris = new Debris(matchMedia('(pointer: coarse)').matches ? 700 : 6000);
   private boats = new Lifeboats();
   private shots: THREE.InstancedMesh;
@@ -138,7 +143,8 @@ export class Scene {
     tail.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: at.count }, (_, i) => [1, 1, 1, at.getZ(i) > -0.5 ? 0.85 : 0]).flat(), 4));
     this.trails = new THREE.InstancedMesh(tail, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false, toneMapped: false }), MAX_SHOTS);
     this.trails.frustumCulled = false;
-    this.scene.add(this.ocean.mesh, this.ocean.near, this.shots, this.trails, this.debris.mesh, this.boats.group, this.foam.mesh, this.spray.mesh, this.smoke.mesh, this.flash.mesh, this.aim.group);
+    this.scene.add(this.ocean.mesh, this.ocean.near, this.shots, this.trails, this.debris.mesh, this.boats.group, this.foam.mesh, this.spray.mesh, this.smoke.mesh, this.wisps.mesh, this.flash.mesh, this.aim.group);
+    this.wisps.veil.value.set(1, 2);
     this.lead = new THREE.Mesh(
       new THREE.RingGeometry(0.72, 1, 4, 1).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: 0xe3a53c, transparent: true, opacity: 0.95, depthTest: false, side: THREE.DoubleSide }),
@@ -162,7 +168,7 @@ export class Scene {
       m.dispose();
     }
     this.models.clear();
-    for (const p of [this.smoke, this.foam, this.spray, this.flash]) p.clear();
+    for (const p of [this.smoke, this.wisps, this.foam, this.spray, this.flash]) p.clear();
     this.debris.clear();
     this.boats.clear();
     this.wounds = [];
@@ -327,6 +333,8 @@ export class Scene {
         this.models.get(e.ship.id)?.kick(e.side, e.gun);
         this.sound.gun(this.earshot(e.x, e.z));
         if (e.ship.id === playerId) this.shake = Math.min(1, this.shake + (e.weight > 500 && this.view === 'deck' ? 0.3 : 0.09));
+      } else if (e.type === 'musketry') {
+        this.musketry(e);
       } else if (e.type === 'splash') {
         this.splash(e.x, e.z, e.big ? bulk(e.weight) : 0.35);
         if (e.big) this.sound.splash(this.earshot(e.x, e.z));
@@ -336,6 +344,7 @@ export class Scene {
         if (!['rig', 'deck', 'armour'].includes(e.result.kind) && e.weight > 3 && this.wounds.length < 240)
           this.wounds.push({ ship: e.ship, x: e.x, y: e.y, z: e.z, size: clamp(Math.cbrt(e.weight / 24) * (e.result.exploded ? 1.3 : 0.62), 0.35, 2.6) });
         this.jar(e.x, e.z, 0.45);
+        if (e.weight > 3 && e.result.kind !== 'rig') this.models.get(e.ship.id)?.crew.struck(e.x, e.y, e.z, e.weight, e.result.exploded);
         if (e.result.kind !== 'rig' && e.result.kind !== 'deck') {
           const o = starboard(e.ship.heading);
           const side = Math.sign((e.x - e.ship.x) * o.x + (e.z - e.ship.z) * o.z) || 1;
@@ -367,6 +376,7 @@ export class Scene {
         this.sound.hit(this.earshot(e.x, e.z));
       } else if (e.type === 'burst') {
         this.blast(e.x, e.y, e.z, e.size);
+        this.models.get(e.ship.id)?.crew.struck(e.x, e.y, e.z, 60 * e.size, true);
         if (!e.ship.spec.armour) {
           const a = Math.random() * Math.PI * 2;
           this.debris.shatter({ x: e.x, y: e.y, z: e.z, dx: Math.cos(a), dz: Math.sin(a), count: Math.ceil(16 * e.size), long: 6, speed: 15, last: 2, paint: this.paintOf(e.ship) });
@@ -461,6 +471,25 @@ export class Scene {
         color: [g, g * 0.97, g * 0.91],
         fadeIn: 0.03,
       });
+    }
+  }
+
+  /** A spark and a wisp of smoke at each musket, too small to matter from far off. */
+  private musketry(e: Musketry) {
+    const d = this.earshot(e.ship.x, e.ship.z);
+    this.sound.musketry(d, e.rounds, e.weapon.name === 'machine gun');
+    if (this.view === 'map' ? this.zoomNow > 900 : d * (this.camera.fov / WIDE) > 500) return;
+    const r = Math.random;
+    const black = e.ship.spec.year < 1890;
+    for (const { p, d: q } of this.models.get(e.ship.id)?.crew.volley(e) ?? []) {
+      this.flash.add({ x: p.x, y: p.y, z: p.z, life: 0.07, size: black ? 0.3 : 0.2, grow: 0.5, alpha: 1, color: [1, 0.78, 0.4] });
+      for (let i = 0; i < (black ? 4 : 1); i++) {
+        const [g, push] = [0.86 + r() * 0.1, 1 + r() * 7];
+        this.wisps.add({
+          x: p.x + q.x * 0.2, y: p.y, z: p.z + q.z * 0.2, vx: q.x * push + (r() - 0.5), vy: 0.2 + r() * 0.5, vz: q.z * push + (r() - 0.5), drag: 2.4, windage: 0.5,
+          life: 1.3 + r() * 1.7, size: 0.12, grow: black ? 0.9 + r() * 0.7 : 0.3, alpha: black ? 0.42 : 0.15, color: [g, g * 0.97, g * 0.92], fadeIn: 0.03,
+        });
+      }
     }
   }
 
@@ -840,6 +869,9 @@ export class Scene {
     this.ocean.update(simDt, world.wind, this.focus, Math.max(1, this.zoomNow / 950));
     // Ships the camera can't see are left alone: a fleet of sixty is a lot of canvas.
     const view = this.zoomNow * (0.55 + 0.4 * Math.max(1, this.camera.aspect)) + 150;
+    // People only move about on the few ships near enough to see them do it.
+    const close = (s: Ship) => (low ? far(s) * (this.camera.fov / WIDE) : Math.max(this.zoomNow, far(s)) - 120);
+    const lively = new Set([...this.models.values()].filter((m) => m.ship === subject ? low || this.zoomNow < 280 : close(m.ship) < 160).sort((a, b) => close(a.ship) - close(b.ship)).slice(0, LIVELY));
     for (const m of this.models.values()) {
       const s = m.ship;
       const away = Math.hypot(s.x - this.focus.x, s.z - this.focus.z);
@@ -849,7 +881,9 @@ export class Scene {
       // A wooden ship's small work is lost from far off. The battleship is big enough to show hers.
       m.setFine(low ? s === subject || away * (this.camera.fov / WIDE) < 450 : s.spec.form === 'steel' ? !this.handheld || this.zoomNow < 1500 : this.zoomNow < (this.handheld && s !== subject ? 750 : 1050));
       m.setPlain(this.handheld && s !== subject && this.zoomNow > 1100 && this.models.size > 16 && s.spec.form === 'timber');
-      if (seen) m.update(simDt, world.wind, this.ocean);
+      const marks = world.smallArms.marksOf(s);
+      m.crew.watch(seen && lively.has(m), marks);
+      if (seen) m.update(simDt, world.wind, this.ocean, marks);
       else m.root.visible = false;
     }
     // A few holes a frame: each means feeling for the planking.
@@ -877,7 +911,7 @@ export class Scene {
     this.boats.update(simDt, world.ships, (x, z) => this.ocean.height(x, z));
     const wx = -Math.sin(world.wind.from) * 7 * world.wind.strength;
     const wz = Math.cos(world.wind.from) * 7 * world.wind.strength;
-    for (const p of [this.smoke, this.foam, this.spray, this.flash]) p.update(simDt, wx, wz);
+    for (const p of [this.smoke, this.wisps, this.foam, this.spray, this.flash]) p.update(simDt, wx, wz);
 
     this.debris.update(simDt, (x, z) => this.ocean.height(x, z), (x, z) => this.splash(x, z, 0.3));
     const o = new THREE.Object3D();

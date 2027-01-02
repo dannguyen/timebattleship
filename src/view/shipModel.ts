@@ -9,7 +9,9 @@ import { halfWidth, tierCount, type SecondarySpec, type ShipSpec, type TurretSpe
 import { steelSheer } from './deck';
 import { upperworks } from './warship';
 import { topOf, worksOf } from './works';
-import { crewSpots, figure, hullDetail, mastDetail, sailMap, shipsBoat } from './details';
+import { CrewModel } from './crewModel';
+import { crewSpots, hullDetail, mastDetail, sailMap, shipsBoat } from './details';
+import type { Marks } from '../sim/smallarms';
 import type { Ocean } from './ocean';
 import { BRIDGE, BULWARK, RUN_OUT, SIDE_PLANK, deckBoats, ensign, gunSize, mastRadius, portSize, sideAt, steamBridge, sternLights, topSize, yardRadius } from './scale';
 import { SPAR, box, fair, lift, paint, sheer, spar, v, sternTop } from './shapes';
@@ -432,9 +434,7 @@ export class ShipModel {
   private t = Math.random() * 10;
   /** Small work that is only worth drawing close to. */
   private fine: THREE.Object3D[] = [];
-  private crew!: THREE.InstancedMesh;
-  private hands = 0;
-  private spots: ReturnType<typeof crewSpots>;
+  readonly crew: CrewModel;
   private pennant: THREE.Object3D | null = null;
   private hull: THREE.Mesh;
   private small3: THREE.Mesh;
@@ -459,16 +459,8 @@ export class ShipModel {
     small.receiveShadow = true;
     this.small3 = small;
     const ropes = new THREE.LineSegments(lines, new THREE.LineBasicMaterial({ color: spec.form === 'steel' ? 0xb9c0c2 : 0x1b1612, transparent: true, opacity: 0.6 }));
-    const spots = (this.spots = crewSpots(spec));
-    this.hands = spots.length;
-    this.crew = new THREE.InstancedMesh(figure(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }), spots.length);
-    const dress = (spec.form === 'timber' ? ['#ffffff', '#8ea2d6', '#e39a86', '#d8c79a', '#6f82b5'] : ['#ffffff', '#e9ecef', '#5f6f92']).map((c) => new THREE.Color(c));
-    spots.forEach(([x, y, z, turn], i) => {
-      this.crew.setMatrixAt(i, new THREE.Matrix4().makeRotationY(turn).setPosition(x, y, z));
-      this.crew.setColorAt(i, dress[(i * 7) % dress.length]);
-    });
-    this.crew.frustumCulled = false;
-    this.addFine(this.root, small, ropes, this.crew);
+    this.crew = new CrewModel(ship, crewSpots(spec), liv.flag[0]);
+    this.addFine(this.root, small, ropes, this.crew.group);
 
     const barrelGeo = new THREE.CylinderGeometry(1, 1.5, 1, 8).rotateZ(-Math.PI / 2);
     const iron = new THREE.MeshStandardMaterial({ color: BRASS, roughness: 0.5, metalness: 0.4 });
@@ -775,13 +767,7 @@ export class ShipModel {
 
   /** Hands near you on deck step back to let you by. Call with null once you've gone. */
   makeWay(you: { f: number; s: number } | null) {
-    this.spots.forEach(([x, y, z, turn], i) => {
-      const [dx, dz] = you ? [x - you.s, z + you.f] : [0, 0];
-      const d = Math.hypot(dx, dz) || 1;
-      const k = you && d < 1.3 ? 1.3 / d - 1 : 0;
-      this.crew.setMatrixAt(i, new THREE.Matrix4().makeRotationY(turn).setPosition(x + dx * k, y, z + dz * k));
-    });
-    this.crew.instanceMatrix.needsUpdate = true;
+    this.crew.hands.you = you;
   }
 
   private plain = false;
@@ -803,7 +789,7 @@ export class ShipModel {
     this.knocking = clamp(this.knocking + side * 0.011 * (weight / 24) * (45 / this.ship.spec.length) ** 2, -0.3, 0.3);
   }
 
-  update(dt: number, wind: Wind, ocean: Ocean) {
+  update(dt: number, wind: Wind, ocean: Ocean, marks: Marks | null) {
     const h = Math.min(dt, 0.05);
     this.knocking += (-34 * this.knock - 3.4 * this.knocking) * h;
     this.knock += this.knocking * h;
@@ -863,8 +849,7 @@ export class ShipModel {
       if (!state.standing) this.fall(m, dt, to);
     });
 
-    // The deck empties as men fall.
-    this.crew.count = s.blownUp ? 0 : Math.ceil(((this.hands * s.crew) / spec.crew) * clamp(1.1 - p * 1.9, 0, 1));
+    this.crew.update(dt, marks);
     if (this.pennant) this.pennant.rotation.y = -(to - Math.PI / 2) + Math.sin(this.t * 3) * 0.12;
 
     for (const w of this.wheels) {
