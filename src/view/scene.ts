@@ -457,6 +457,7 @@ export class Scene {
   private splash(x: number, z: number, k: number) {
     const r = Math.random;
     const y = this.ocean.height(x, z);
+    if (k > 0.32) this.ocean.ring(x, z, k);
     const wide = Math.max(1, k);
     for (let i = 0; i < 9 * k + 1; i++)
       this.spray.add({
@@ -572,7 +573,20 @@ export class Scene {
           const mz = s.z + f.z * L * (r() * 1.6 - 1) + o.z * side * B * 1.02;
           foam(mx, mz, o.x * side, o.z * side, k * 0.6, 2.2, 0.7, 1.5);
         }
-        foam(s.x - f.x * L * end, s.z - f.z * L * end, 0, 0, k, 9, B * 0.5, B * 0.75);
+        foam(s.x - f.x * L * end, s.z - f.z * L * end, 0, 0, k * 0.4, 9, B * 0.5, B * 0.75);
+        // Driving her bow into a sea throws it aside in sheets.
+        const [hx, hz] = [s.x + f.x * L * 0.9 * end, s.z + f.z * L * 0.9 * end];
+        const dip = this.ocean.height(hx, hz) - (this.ocean.height(s.x + f.x * L * 0.7, s.z + f.z * L * 0.7) + this.ocean.height(s.x - f.x * L * 0.7, s.z - f.z * L * 0.7)) / 2;
+        if (k > 0.3 && dip > 0.35 && r() < dip * 0.7)
+          for (let i = 0; i < 8; i++) {
+            const side = i % 2 ? 1 : -1;
+            const out = (2 + r() * 5) * (0.6 + k * 0.6);
+            this.spray.add({
+              x: hx + o.x * side * B * 0.4, y: this.ocean.height(hx, hz) + 0.4, z: hz + o.z * side * B * 0.4,
+              vx: o.x * side * out + f.x * s.speed * 0.5, vy: (4 + r() * 6) * Math.min(1.5, 0.6 + dip), vz: o.z * side * out + f.z * s.speed * 0.5,
+              gravity: 12, life: 0.9 + r() * 0.6, size: 0.7 + r() * 0.6, grow: 2.2, alpha: 0.5, color: [0.88, 0.94, 0.94],
+            });
+          }
       }
       const steam = s.spec.steam;
       if (steam && s.status === 'fighting') {
@@ -766,6 +780,11 @@ export class Scene {
     this.sun.target.position.set(sx, 0, sz);
     this.sun.position.set(sx - 420, 520, sz - 260);
 
+    const far = (s: Ship) => {
+      const d = Math.hypot(s.x - this.focus.x, s.z - this.focus.z);
+      return this.spot || this.view === 'close' ? Math.min(d, Math.hypot(s.x - (other?.x ?? 0), s.z - (other?.z ?? 0))) : d;
+    };
+    this.ocean.ships(world.ships.filter((s) => s.status !== 'sunk').map((s) => ({ s, d: far(s) })).sort((a, b) => a.d - b.d).map((q) => q.s));
     this.ocean.update(simDt, world.wind, this.focus, Math.max(1, this.zoomNow / 950));
     if (this.spot && other) {
       const k = 1 - Math.exp(-dt * 6);

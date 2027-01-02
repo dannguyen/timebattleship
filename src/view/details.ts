@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp } from '../sim/math';
 import { halfWidth, tierCount, type ShipSpec } from '../sim/specs';
 import { lightGuns } from './deck';
-import { SPAR, box, lift, paint, sheer, spar, v, sternTop } from './shapes';
+import { fair, SPAR, box, lift, paint, sheer, spar, v, sternTop } from './shapes';
 import { quarterRail } from './walk';
 import type { Livery } from './shipModel';
 
@@ -95,7 +95,8 @@ function timber(spec: ShipSpec, liv: Livery, lines: Lines): Solid[] {
       for (const s of [-1, 1]) {
         const p = (k: number, up: number, o: number) => {
           const f = L * (from + ((to - from) * k) / n);
-          return v(s * (hw(f) * w + o), lift(spec, y, f) + up, -f);
+          const c = fair(spec, f, y);
+          return v(s * (hw(f) * w * c.w + o), lift(spec, y, f) + up, -c.f);
         };
         q.push([p(i, 0, out), p(i + 1, 0, out), p(i + 1, h, out), p(i, h, out)], [p(i, h, out), p(i + 1, h, out), p(i + 1, h, -0.15), p(i, h, -0.15)]);
       }

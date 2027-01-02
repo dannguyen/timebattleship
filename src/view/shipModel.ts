@@ -9,7 +9,8 @@ import { halfWidth, tierCount, type SecondarySpec, type ShipSpec, type TurretSpe
 import { steelSheer } from './deck';
 import { crewSpots, figure, hullDetail, mastDetail, sailMap, shipsBoat } from './details';
 import type { Ocean } from './ocean';
-import { SPAR, box, lift, paint, sheer, spar, v, sternTop } from './shapes';
+import { SPAR, box, fair, lift, paint, sheer, spar, v, sternTop } from './shapes';
+import { translucent, weathered } from './surface';
 
 /*
  * Model space: bow towards -z, starboard +x, origin at the waterline amidships.
@@ -34,7 +35,8 @@ function buildHull(spec: ShipSpec, liv: Livery): THREE.BufferGeometry {
   const d = spec.deckHeight;
   // Each band: bottom y, top y, width at bottom, width at top, colour.
   const bands: [number, number, number, number, string][] = [
-    [-2.5, 0.35, 0.5, 0.93, '#6b4a35'],
+    // Coppered from the 1780s; before that, a pale coat of tallow and sulphur.
+    [-2.5, 0.35, 0.5, 0.93, spec.year >= 1780 ? '#8a5c3c' : '#a39a80'],
   ];
   let y = 0.35;
   for (const deck of spec.decks) {
@@ -47,7 +49,8 @@ function buildHull(spec: ShipSpec, liv: Livery): THREE.BufferGeometry {
   }
   bands.push([y, d + 0.35, 1, 0.94, spec.castle ? liv.trim : liv.hull], [d + 0.35, d + 1.1, 0.94, 0.92, liv.trim]);
   const stations: number[] = [];
-  for (let i = 0; i <= 44; i++) stations.push(-L / 2 + (L * i) / 44);
+  // Closer together round the curve of the bow.
+  for (let i = 0; i <= 44; i++) for (let k = 0; k < (i < 36 || i === 44 ? 1 : 4); k++) stations.push(-L / 2 + (L * (i + k / 4)) / 44);
   const parts: THREE.BufferGeometry[] = [];
   const quads = (q: THREE.Vector3[][], color: string) => {
     const p: number[] = [];
@@ -64,13 +67,16 @@ function buildHull(spec: ShipSpec, liv: Livery): THREE.BufferGeometry {
       return [at(k / n, y0, y1), at((k + 1) / n, y0, y1), at(k / n, w0, w1), at((k + 1) / n, w0, w1), `#${tone.getHexString()}`];
     });
   });
-  for (const [y0, y1, w0, w1, color] of strakes) {
+  for (let [y0, y1, w0, w1, color] of strakes) {
     const q: THREE.Vector3[][] = [];
     for (let i = 0; i < stations.length - 1; i++) {
       const a = stations[i];
       const b = stations[i + 1];
       for (const s of [1, -1]) {
-        const pt = (f: number, y: number, w: number) => v(s * halfWidth(spec, f) * w, lift(spec, y, f), -f);
+        const pt = (f: number, y: number, w: number) => {
+          const q = fair(spec, f, y);
+          return v(s * halfWidth(spec, f) * w * q.w, lift(spec, y, f), -q.f);
+        };
         const face = [pt(a, y0, w0), pt(b, y0, w0), pt(b, y1, w1), pt(a, y1, w1)];
         q.push(s > 0 ? face : face.reverse());
       }
@@ -78,6 +84,8 @@ function buildHull(spec: ShipSpec, liv: Livery): THREE.BufferGeometry {
     // Transom.
     const f = -L / 2;
     const hw = halfWidth(spec, f + 0.001);
+    w0 *= fair(spec, f, y0).w;
+    w1 *= fair(spec, f, y1).w;
     const [lo, hi] = [lift(spec, y0, f), lift(spec, y1, f)];
     q.push([v(-hw * w0, lo, -f), v(hw * w0, lo, -f), v(hw * w1, hi, -f), v(-hw * w1, hi, -f)]);
     quads(q, color);
@@ -150,6 +158,9 @@ function buildHull(spec: ShipSpec, liv: Livery): THREE.BufferGeometry {
   parts.push(box(0.9, 1.3, 0.3, 0, at(-L * 0.36) + 0.7, L * 0.36, SPAR));
   parts.push(box(spec.beam * 0.62, 0.9, 0.25, 0, at(-L * 0.24), L * 0.205, liv.trim));
 
+  // The stem, following the curve of the bow down to the water.
+  const stem = (y: number) => v(0, lift(spec, y, L / 2), -fair(spec, L / 2, y).f - 0.1);
+  for (let i = 0; i < 6; i++) parts.push(spar(stem(-1.5 + ((d + 1.8) * i) / 6), stem(-1.5 + ((d + 1.8) * (i + 1.1)) / 6), 0.34, 0.34, liv.wale));
   // Bowsprit, figurehead and mast stumps (which stay when a mast goes).
   parts.push(spar(v(0, d + 0.9, -L * 0.44), spec.rig === 'lateen' ? v(0, d + 2.6, -L * 0.66) : v(0, d + 7.5, -L * 0.74), 0.5, 0.22));
   parts.push(spar(v(0, d - 0.8, -L * 0.49), v(0, d + 1.2, -L * 0.54), 0.55, 0.3, liv.trim));
@@ -430,7 +441,7 @@ export class ShipModel {
     liv: Livery,
   ) {
     const spec = ship.spec;
-    const wood = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide });
+    const wood = weathered(spec.form === 'timber' ? 'timber' : 'metal');
     const hull = new THREE.Mesh({ raft: buildRaft, steel: buildSteel, timber: buildHull }[spec.form](spec, liv), wood);
     hull.castShadow = hull.receiveShadow = true;
     this.hull = hull;
@@ -443,7 +454,7 @@ export class ShipModel {
     const ropes = new THREE.LineSegments(lines, new THREE.LineBasicMaterial({ color: spec.form === 'steel' ? 0xb9c0c2 : 0x1b1612, transparent: true, opacity: 0.6 }));
     const spots = (this.spots = crewSpots(spec));
     this.hands = spots.length;
-    this.crew = new THREE.InstancedMesh(figure(), wood, spots.length);
+    this.crew = new THREE.InstancedMesh(figure(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }), spots.length);
     const dress = (spec.form === 'timber' ? ['#ffffff', '#8ea2d6', '#e39a86', '#d8c79a', '#6f82b5'] : ['#ffffff', '#e9ecef', '#5f6f92']).map((c) => new THREE.Color(c));
     spots.forEach(([x, y, z, turn], i) => {
       this.crew.setMatrixAt(i, new THREE.Matrix4().makeRotationY(turn).setPosition(x, y, z));
@@ -622,7 +633,7 @@ export class ShipModel {
     const root = new THREE.Group();
     root.position.set(0, d + 2.4, -m.f);
     const yards = new THREE.Group();
-    const cloth = new THREE.MeshStandardMaterial({
+    const cloth = translucent(new THREE.MeshStandardMaterial({
       color: liv.sail,
       roughness: 0.95,
       side: THREE.DoubleSide,
@@ -630,8 +641,8 @@ export class ShipModel {
       alphaMap: holeMap(),
       alphaTest: 0.01,
       emissive: liv.sail,
-      emissiveIntensity: 0.1,
-    });
+      emissiveIntensity: 0.06,
+    }));
     const poles = lateen ? [spar(v(0, 0, 0), v(0, H * 0.82, -1), 0.55, 0.25)] : [
       spar(v(0, 0, 0), v(0, H * 0.5, 0.3), 0.6, 0.48),
       spar(v(0, H * 0.45, -0.1), v(0, H * 0.78, 0.2), 0.4, 0.3),
@@ -791,6 +802,9 @@ export class ShipModel {
     const q = spec.length * 0.35;
     const bow = ocean.height(s.x + sin * q, s.z - cos * q);
     const stern = ocean.height(s.x - sin * q, s.z + cos * q);
+    // The sea lifting one side of her, less for a broad ship.
+    const b = spec.beam * 0.7;
+    const lean = Math.atan2(ocean.height(s.x + cos * b, s.z + sin * b) - ocean.height(s.x - cos * b, s.z - sin * b), b * 2) * 0.45;
     // She settles slowly, groaning from side to side, then goes all at once.
     const p = d?.progress ?? 0;
     const settle = d ? smooth(p / PLUNGE) : 0;
@@ -803,7 +817,7 @@ export class ShipModel {
     const tall = Math.max(spec.form === 'steel' ? 44 : 6, ...spec.masts.filter((_, i) => s.masts[i].standing).map((m) => m.height));
     const depth = settle * spec.deckHeight * 0.62 + (whole ? plunge * ((spec.length / 2) * Math.abs(Math.sin(trim)) + tall * Math.abs(Math.cos(trim) * Math.cos(list)) + 5) : 0);
     this.root.position.set(s.x, (bow + stern) / 2 - s.flood * 1.7 - depth, s.z);
-    this.root.rotation.set(Math.atan2(bow - stern, q * 2) * 0.9 * (1 - plunge) + trim, -s.heading, -((s.heel + s.roll) * (1 - settle * 0.7) + list) + this.knock);
+    this.root.rotation.set(Math.atan2(bow - stern, q * 2) * 0.9 * (1 - plunge) + trim, -s.heading, -((s.heel + s.roll) * (1 - settle * 0.7) + list) + this.knock + lean);
     for (const h of this.halves) this.poseHalf(h, p);
 
     // Yards swing to split the angle between wind and keel, as far as the shrouds allow.

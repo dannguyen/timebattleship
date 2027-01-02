@@ -1,13 +1,88 @@
 import * as THREE from 'three';
-import type { Wind } from '../sim/ship';
+import { clamp } from '../sim/math';
+import type { Ship, Wind } from '../sim/ship';
+import { NOISE } from './surface';
 
 /** [angle from wind, amplitude, wavelength]. Evaluated in both JS (ship motion) and GLSL (surface). */
 const WAVES = [
-  [0.0, 0.62, 92],
-  [0.55, 0.38, 57],
-  [-0.7, 0.26, 38],
-  [0.25, 0.14, 24],
+  [0.0, 0.95, 112],
+  [0.5, 0.6, 68],
+  [-0.65, 0.42, 44],
+  [0.22, 0.24, 29],
+  [-0.3, 0.13, 17],
+  [0.75, 0.08, 11],
 ] as const;
+
+/** The sheet seen from above is too coarse to carry any waves after these. */
+const LONG = 4;
+const WAKES = 16;
+const RINGS = 24;
+
+/* Peaked crests and long flat troughs, as real seas have, about a mean of zero. */
+const MEAN = 0.4658;
+const PEAK = 2.1;
+const swell = (phase: number) => PEAK * (Math.exp(Math.sin(phase) - 1) - MEAN);
+
+const WATER = /* glsl */ `
+  uniform float uTime;
+  uniform float uLow;
+  uniform vec4 uWaves[${WAVES.length}];
+  // Each ship: where she is, her heading and half length; then way on, half beam, how hard she is turning.
+  uniform vec4 uShips[${WAKES}];
+  uniform vec4 uWay[${WAKES}];
+  uniform int uShipCount;
+  // Each splash: where, how long ago, how big.
+  uniform vec4 uRings[${RINGS}];
+  varying float vCalm;
+  varying vec3 vSea;
+
+  // Height of the water thrown up by ships and shot, and how much foam lies on it.
+  vec2 stir(vec2 p) {
+    vec2 r = vec2(0.0);
+    for (int i = 0; i < ${WAKES}; i++) {
+      if (i >= uShipCount) break;
+      vec4 a = uShips[i], b = uWay[i];
+      vec2 d = p - a.xy;
+      float reach = a.w * 6.5 + 20.0;
+      if (dot(d, d) > reach * reach) continue;
+      vec2 fw = vec2(sin(a.z), -cos(a.z));
+      float f = dot(d, fw), s = dot(d, vec2(-fw.y, fw.x));
+      float aft = max(0.0, -f);
+      // In a turn the wake curves away behind her.
+      s -= b.z * 0.5 * aft * aft;
+      float k = b.x, as = abs(s), back = a.w - f;
+      float t = clamp(f / a.w, -1.0, 1.0);
+      float hull = b.y * pow(max(0.0, 1.0 - pow(abs(t), 3.0)), 0.6);
+      float off = as - hull;
+      if (back > 0.0) {
+        float line = b.y * 0.4 + back * 0.33, w = 1.3 + back * 0.05;
+        float q = (as - line) / w;
+        float fade = exp(-back / (a.w * 2.3)) * smoothstep(0.0, 4.0, back);
+        r.x += k * fade * (1.25 * exp(-q * q) - 0.6 * exp(-(q + 1.7) * (q + 1.7)));
+        r.x += k * fade * 0.3 * cos(back * 0.3) * (1.0 - smoothstep(line * 0.5, line, as)) * smoothstep(0.0, 2.0, off);
+        r.y += k * 1.15 * exp(-q * q * 1.4) * exp(-back / (a.w * 0.9)) * smoothstep(0.0, 6.0, back);
+      }
+      // Water working along her side.
+      r.y += exp(-max(off, 0.0) * 0.9 - max(abs(f) - a.w + 1.0, 0.0) * 1.2) * (0.4 + 0.6 * k);
+      float x = aft - a.w * 0.9;
+      if (x > 0.0) {
+        float wide = b.y * 0.75 + x * 0.05;
+        r.y += k * 1.15 * (1.0 - smoothstep(wide * 0.45, wide, as)) * exp(-x / (a.w * 2.6)) * smoothstep(0.0, 3.0, x);
+      }
+    }
+    for (int i = 0; i < ${RINGS}; i++) {
+      vec4 g = uRings[i];
+      if (g.z > 5.0) continue;
+      float d = distance(p, g.xy), R = 1.5 * g.w + g.z * 6.0;
+      if (d > R + 8.0) continue;
+      float q = (d - R) / (1.0 + g.z * 0.5);
+      float old = exp(-g.z * 0.85);
+      r.x += g.w * 0.26 * old * cos(q * 2.4) * exp(-q * q * 0.6);
+      r.y += min(1.0, g.w) * old * ((1.0 - smoothstep(R * 0.2, R * 0.75, d)) + 0.5 * exp(-q * q));
+    }
+    return r;
+  }
+`;
 
 const SIZE = 2600;
 const CELLS = 300;
@@ -21,22 +96,21 @@ export class Ocean {
     uWaves: { value: WAVES.map(() => new THREE.Vector4()) },
     uWindDir: { value: new THREE.Vector2(0, 1) },
     uLow: { value: 0 },
+    uShips: { value: Array.from({ length: WAKES }, () => new THREE.Vector4()) },
+    uWay: { value: Array.from({ length: WAKES }, () => new THREE.Vector4()) },
+    uShipCount: { value: 0 },
+    uRings: { value: Array.from({ length: RINGS }, () => new THREE.Vector4(0, 0, 99, 0)) },
   };
+  private nextRing = 0;
   private time = 0;
   private windAngle: number | null = null;
 
   constructor() {
     const geo = new THREE.PlaneGeometry(SIZE, SIZE, CELLS, CELLS).rotateX(-Math.PI / 2);
-    const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.62, metalness: 0 });
+    const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5, metalness: 0 });
     mat.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, this.uniforms);
-      const common = /* glsl */ `
-        uniform float uTime;
-        uniform float uLow;
-        varying float vCalm;
-        uniform vec4 uWaves[${WAVES.length}];
-        varying vec3 vSea;
-      `;
+      const common = WATER;
       sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\n${common}`).replace(
         '#include <begin_vertex>',
         /* glsl */ `
@@ -46,8 +120,11 @@ export class Ocean {
         vCalm = mix(1.0, 1.0 - smoothstep(250.0, 900.0, length(position.xz)), uLow);
         for (int i = 0; i < ${WAVES.length}; i++) {
           vec4 w = uWaves[i];
-          transformed.y += vCalm * w.z * sin(dot(wp.xz, w.xy) - w.w);
+          // Short seas only where the sheet is fine enough to show them.
+          float carry = i < ${LONG} ? vCalm : uLow * (1.0 - smoothstep(50.0, 130.0, length(position.xz)));
+          transformed.y += carry * w.z * ${PEAK} * (exp(sin(dot(wp.xz, w.xy) - w.w) - 1.0) - ${MEAN});
         }
+        if (uLow > 0.5) transformed.y += stir(wp.xz).x * (1.0 - smoothstep(60.0, 160.0, length(position.xz)));
         vSea = vec3(wp.x, transformed.y, wp.z);`,
       );
       sh.fragmentShader = sh.fragmentShader
@@ -56,12 +133,7 @@ export class Ocean {
           /* glsl */ `#include <common>
           ${common}
           uniform vec2 uWindDir;
-          float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
-          float vnoise(vec2 p) {
-            vec2 i = floor(p), f = fract(p);
-            f = f * f * (3.0 - 2.0 * f);
-            return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
-          }
+          ${NOISE}
           // Wind-stretched chop, moving downwind.
           float chop(vec2 p) {
             vec2 w = uWindDir;
@@ -70,18 +142,22 @@ export class Ocean {
             return a + vnoise(q * 0.9 - uTime * 0.25) * 0.26;
           }`,
         )
+        // From above, a smooth sea would throw the sun back in great muddy patches.
+        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(0.72, roughness, uLow);')
         .replace(
           '#include <normal_fragment_maps>',
           /* glsl */ `
           vec2 slope = vec2(0.0);
           for (int i = 0; i < ${WAVES.length}; i++) {
             vec4 w = uWaves[i];
-            slope += w.xy * w.z * cos(dot(vSea.xz, w.xy) - w.w);
+            float ph = dot(vSea.xz, w.xy) - w.w;
+            slope += w.xy * w.z * ${PEAK} * cos(ph) * exp(sin(ph) - 1.0);
           }
           float e = 0.7;
           float c0 = chop(vSea.xz);
           vec2 fine = vec2(chop(vSea.xz + vec2(e, 0.0)) - c0, chop(vSea.xz + vec2(0.0, e)) - c0) / e;
-          slope = (slope * 1.6 + fine * 0.6) * mix(0.22, 1.0, vCalm);
+          slope = (slope * 1.5 + fine * 0.6) * mix(0.22, 1.0, vCalm);
+          slope += vec2(stir(vSea.xz + vec2(0.5, 0.0)).x - stirred.x, stir(vSea.xz + vec2(0.0, 0.5)).x - stirred.x) * 2.0;
           normal = normalize((viewMatrix * vec4(normalize(vec3(-slope.x, 1.0, -slope.y)), 0.0)).xyz);
           // Seen at a low angle, water is mostly sky.
           float glance = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 4.0) * uLow;
@@ -92,14 +168,21 @@ export class Ocean {
           '#include <color_fragment>',
           /* glsl */ `
           float ch = chop(vSea.xz);
-          float lift = smoothstep(-1.2, 1.3, vSea.y);
+          float lift = smoothstep(-1.5, 2.4, vSea.y);
           vec3 deep = vec3(0.012, 0.062, 0.088);
           vec3 shoal = vec3(0.038, 0.170, 0.190);
           float patches = vnoise(vSea.xz * 0.006 + uTime * 0.004);
-          vec3 sea = mix(deep, shoal, lift * 0.55 + ch * 0.16 + patches * 0.22);
+          vec3 sea = mix(deep, shoal, lift * 0.78 + ch * 0.16 + patches * 0.22);
           // Whitecaps break on the crests.
-          float cap = smoothstep(1.46, 1.95, ch + vSea.y * 0.26) * smoothstep(0.25, 0.8, vnoise(mat2(0.8, 0.6, -0.6, 0.8) * vSea.xz * 0.45) * 0.6 + vnoise(mat2(0.6, -0.8, 0.8, 0.6) * vSea.xz * 1.3) * 0.4);
+          float cap = smoothstep(1.46, 1.95, ch + vSea.y * 0.24) * smoothstep(0.25, 0.8, vnoise(mat2(0.8, 0.6, -0.6, 0.8) * vSea.xz * 0.45) * 0.6 + vnoise(mat2(0.6, -0.8, 0.8, 0.6) * vSea.xz * 1.3) * 0.4);
           sea = mix(sea, vec3(0.72, 0.80, 0.80), cap * 0.6 * mix(0.35, 1.0, vCalm));
+          // Foam from wakes and splashes breaks up into lace as it dies.
+          vec2 stirred = stir(vSea.xz);
+          vec2 fp = vSea.xz + vec2(vnoise(vSea.xz * 0.3 + uTime * 0.2), vnoise(vSea.xz * 0.3 - uTime * 0.17)) * 1.6;
+          float lace = vnoise(fp * 0.55) * 0.5 + vnoise(fp * 1.5 + 4.0) * 0.32 + vnoise(fp * 3.7) * 0.18;
+          float froth = smoothstep(1.0 - stirred.y, 1.32 - stirred.y, lace + 0.12) * step(0.02, stirred.y);
+          sea = mix(sea, vec3(0.10, 0.30, 0.31), clamp(stirred.y, 0.0, 1.0) * 0.55);
+          sea = mix(sea, vec3(0.80, 0.87, 0.87), froth * 0.85);
           diffuseColor.rgb = sea;`,
         );
     };
@@ -112,10 +195,29 @@ export class Ocean {
     this.near.visible = false;
   }
 
+  /** Tells the water which ships are moving through it; those first in the list matter most. */
+  ships(list: Ship[]) {
+    const n = Math.min(WAKES, list.length);
+    for (let i = 0; i < n; i++) {
+      const s = list[i];
+      const turning = clamp(s.yawRate / Math.max(3, Math.abs(s.speed)), -0.012, 0.012);
+      this.uniforms.uShips.value[i].set(s.x, s.z, s.speed < 0 ? s.heading + Math.PI : s.heading, s.spec.length / 2);
+      this.uniforms.uWay.value[i].set(clamp(Math.abs(s.speed) / 9, 0, 1.15), s.spec.beam / 2, turning, 0);
+    }
+    this.uniforms.uShipCount.value = n;
+  }
+
+  /** Something struck the water here. */
+  ring(x: number, z: number, size: number) {
+    this.uniforms.uRings.value[this.nextRing].set(x, z, 0, size);
+    this.nextRing = (this.nextRing + 1) % RINGS;
+  }
+
   /** `spread` stretches the sheet of water when the camera stands far off. */
   update(dt: number, wind: Wind, focus: THREE.Vector3, spread = 1) {
     this.time += dt;
     this.uniforms.uTime.value = this.time;
+    for (const g of this.uniforms.uRings.value) g.z += dt;
     // The swell keeps the direction it started with; only the chop follows wind shifts.
     const to = wind.from + Math.PI;
     this.windAngle ??= to;
@@ -146,11 +248,12 @@ export class Ocean {
 
   reset() {
     this.windAngle = null;
+    for (const g of this.uniforms.uRings.value) g.z = 99;
   }
 
   height(x: number, z: number): number {
     let y = 0;
-    for (const w of this.uniforms.uWaves.value) y += w.z * Math.sin(x * w.x + z * w.y - w.w);
+    for (const w of this.uniforms.uWaves.value) y += w.z * swell(x * w.x + z * w.y - w.w);
     return y;
   }
 }
