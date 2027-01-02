@@ -578,7 +578,8 @@ function toggleSound() {
 addEventListener('pointerdown', (e) => setTouch(e.pointerType === 'touch'), true);
 
 /** Turns events into what a lieutenant would shout. */
-function report(events: WorldEvent[]) {
+/** `watched`: the enemies you can see well enough to make out small damage. */
+function report(events: WorldEvent[], watched: Set<Ship>) {
   const { player, enemies } = battle;
   // With more than one of them about, "she" isn't enough.
   const many = enemies.length > 1;
@@ -589,13 +590,19 @@ function report(events: WorldEvent[]) {
   let raking = 0;
   // In a great fleet, only the ship you're watching gets the small news.
   const minor = (s: Ship) => enemies.length <= 12 || mine(s) || s === target;
+  // Falling masts, fires and explosions show for miles. The rest you have to be looking at.
+  const missed = (s: Ship) => !mine(s) && !watched.has(s);
   for (const e of events) {
+    if ((e.type === 'rudder' || e.type === 'wheel') && missed(e.ship)) continue;
     if ((e.type === 'struck' || e.type === 'sinking') && !mine(e.ship)) fallen = e.ship;
     if ((e.type === 'mast' || e.type === 'rudder' || e.type === 'wheel' || e.type === 'ablaze') && !minor(e.ship)) continue;
     if (e.type === 'hit' && e.result.kind === 'rake') mine(e.ship) ? raked++ : raking++;
-    if (e.type === 'hit' && e.result.kind === 'armour') mine(e.ship) ? bounced.me++ : bounced.foe++;
+    if (e.type === 'hit' && e.result.kind === 'armour') {
+      if (mine(e.ship)) bounced.me++;
+      else if (!missed(e.ship)) bounced.foe++;
+    }
     // When she blows up, the masts go without saying.
-    if (e.type === 'hit' && e.result.mountLost) mine(e.ship) ? hud.say('One of our gun mounts is wrecked!', 'bad') : hud.say(`${she(e.ship)}${many ? ' has' : '’s'} lost a gun mount!`, 'good');
+    if (e.type === 'hit' && e.result.mountLost && !missed(e.ship)) mine(e.ship) ? hud.say('One of our gun mounts is wrecked!', 'bad') : hud.say(`${she(e.ship)}${many ? ' has' : '’s'} lost a gun mount!`, 'good');
     if (e.type === 'mast' && !e.ship.blownUp) {
       const m = e.ship.spec.masts[e.index].name;
       if (mine(e.ship)) hud.say(`Our ${m} has gone by the board!`, 'bad');
@@ -702,10 +709,11 @@ function frame(now: number) {
   scene.handle(events, world, mode === 'menu' ? -1 : player.id);
 
   if (mode !== 'menu') {
-    report(events);
     // You know what you've seen: through the glass, or close to.
     const eyed = glass && mode === 'battle' ? sighted()?.foe : null;
-    for (const e of battle.enemies) if (e === eyed || (e.status !== 'sunk' && Math.hypot(e.x - player.x, e.z - player.z) < NAKED_EYE) || (view === 'close' && e === target)) hud.observe(e, world.time);
+    const watched = new Set(battle.enemies.filter((e) => e === eyed || (e.status !== 'sunk' && Math.hypot(e.x - player.x, e.z - player.z) < NAKED_EYE) || (view === 'close' && e === target)));
+    report(events, watched);
+    for (const e of watched) hud.observe(e, world.time);
     hud.update(player, target, world.wind, world.time);
     $<HTMLButtonElement>('#views [data-view=close]').disabled = !boardable();
     hud.track(target, (e) => scene.project(e.x, e.z), player);

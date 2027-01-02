@@ -20,3 +20,10 @@ it('reports damage roughly, the worst first, and never as a count', () => {
   expect(seen).toEqual(['On fire', 'A mast down', 'About half her guns out', 'Many men down']);
   expect(seen.join()).not.toMatch(/\d/);
 });
+
+it('shows a lost rudder or wheel to anyone who looks later', () => {
+  const s = ship('susquehanna');
+  s.rudderHp = 0.2;
+  s.wheels[1] = 0;
+  expect(sizeUp(s)).toEqual(['Steering badly', 'A paddle wheel smashed']);
+});

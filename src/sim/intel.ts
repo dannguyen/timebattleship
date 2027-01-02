@@ -13,6 +13,8 @@ export function sizeUp(s: Ship): string[] {
   say(s.flood > 0.12, s.flood > 0.45 ? 'Very low in the water' : 'Settling');
   const down = s.spec.masts.filter((_, i) => !s.masts[i].standing).length;
   say(down > 0, down === s.masts.length ? 'Dismasted' : down > 1 ? 'Two masts down' : 'A mast down');
+  say(s.rudderHp < 0.5, 'Steering badly');
+  say(!!s.spec.steam && Math.min(s.wheels[-1], s.wheels[1]) <= 0, 'A paddle wheel smashed');
   const guns = [...s.guns[-1], ...s.guns[1]];
   const lost = guns.filter((g) => !g.alive).length / guns.length;
   say(lost > 0.04, lost < 0.18 ? 'A few guns out' : lost < 0.38 ? 'About a quarter of her guns out' : lost < 0.62 ? 'About half her guns out' : 'Most of her guns out');
