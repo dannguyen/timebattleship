@@ -103,6 +103,6 @@ describe('spars and gear', () => {
 
   it.each(all)('keeps the fittings of the $rate cheap to draw', (spec) => {
     const { solid } = hullDetail(spec, { hull: '#222222', stripe: '#aaaa88', wale: '#111111', trim: '#224466', sail: '#eeeeee', flag: ['#112233', '#eeeeee'] });
-    expect(solid.getAttribute('position').count / 3).toBeLessThan(17_000);
+    expect(solid.getAttribute('position').count / 3).toBeLessThan(20_000);
   });
 });

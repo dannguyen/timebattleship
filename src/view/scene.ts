@@ -347,7 +347,7 @@ export class Scene {
   handle(events: WorldEvent[], world: World, playerId: number) {
     for (const e of events) {
       if (e.type === 'gun') {
-        this.fireGun(e.x, e.y, e.z, e.bearing, e.gun < 0 ? 0.8 : bulk(e.weight));
+        this.fireGun(e.x, e.y, e.z, e.bearing, e.gun < 0 ? 0.8 : bulk(e.weight), e.ship.spec.year < 1890);
         if (e.weight > 500) this.sound.explosion(this.earshot(e.x, e.z) + 250);
         this.models.get(e.ship.id)?.kick(e.side, e.gun);
         this.sound.gun(this.earshot(e.x, e.z));
@@ -481,16 +481,78 @@ export class Scene {
   }
 
   /** `k` is the size of the gun: 1 for anything a wooden ship carried. */
-  private fireGun(x: number, y: number, z: number, brg: number, k = 1) {
+  /** `powder`: black powder, which makes far more smoke than flame. Later guns burn cordite: a great ball of fire and thin brown smoke. */
+  private fireGun(x: number, y: number, z: number, brg: number, k = 1, powder = true) {
     const dx = Math.sin(brg);
     const dz = -Math.cos(brg);
     const r = Math.random;
     const glare = this.view === 'map' ? 1 : 0.45;
     this.light(x + dx * 5 * k, y + 1, z + dz * 5 * k, 900 * k * k, 0.07 * Math.sqrt(k), 0xffb060);
     // Bits of burning wad.
-    this.sparks.burst(x + dx * 2, y, z + dz * 2, Math.round(4 * k), 55 * Math.sqrt(k), 0.5 * Math.sqrt(k), 0.07 * k, { x: dx, y: 0.05, z: dz });
-    this.flash.add({ x: x + dx * 2, y, z: z + dz * 2, life: 0.13 * Math.sqrt(k), size: 4.6 * k * glare, grow: 8 * k * glare, alpha: glare, color: [1, 0.76, 0.36] });
-    this.flash.add({ x: x + dx * 5 * k, y, z: z + dz * 5 * k, life: 0.09 * Math.sqrt(k), size: 3.2 * k * glare, grow: 8 * k * glare, alpha: glare, color: [1, 0.58, 0.18] });
+    const root = Math.sqrt(k);
+    const fire = powder ? 1 : 1.7;
+    this.sparks.burst(x + dx * 2, y, z + dz * 2, Math.round(7 * k), 60 * root, 0.55 * root, 0.07 * k, { x: dx, y: 0.05, z: dz });
+    // A tongue of flame thrown down the line of the bore: white at the muzzle, orange and ragged at its tip.
+    for (let i = 0; i < 5; i++) {
+      const t = i / 4;
+      const out = (1.2 + t * 6.5 * fire) * k;
+      const go = (24 + 46 * t) * k * fire;
+      this.flash.add({
+        x: x + dx * out, y: y + t * 0.3 * k, z: z + dz * out, vx: dx * go, vy: t * 2, vz: dz * go, drag: 7,
+        life: (0.07 + 0.08 * t) * root * fire, size: (2.7 - 1.3 * t) * k * glare, grow: (11 - 5 * t) * root * glare * fire, alpha: glare * (k > 2 ? 0.6 : 1),
+        color: [1, 0.93 - 0.48 * t, 0.72 - 0.6 * t],
+      });
+    }
+    // Gas spilling sideways round the muzzle as the shot leaves it.
+    for (const s of [-1, 1])
+      this.flash.add({
+        x: x + dx * 1.8 * k - dz * s * 0.9 * k, y, z: z + dz * 1.8 * k + dx * s * 0.9 * k, vx: -dz * s * 16 * k + dx * 8 * k, vy: 3 * k, vz: dx * s * 16 * k + dz * 8 * k, drag: 6,
+        life: 0.08 * root * fire, size: 1.5 * k * glare, grow: 7 * k * glare, alpha: glare * 0.8, color: [1, 0.62, 0.24],
+      });
+    if (powder && k < 1.7) {
+      // The vent: a spurt of fire and smoke straight up from the breech.
+      const [bx, bz] = [x - dx * 2.6, z - dz * 2.6];
+      this.flash.add({ x: bx, y: y + 0.4, z: bz, vy: 10, drag: 5, life: 0.11, size: 0.45 * glare, grow: 4 * glare, alpha: glare, color: [1, 0.82, 0.5] });
+      this.smoke.add({ x: bx, y: y + 0.5, z: bz, vy: 5 + r() * 3, drag: 2.5, windage: 0.75, life: 2 + r() * 2, size: 0.3, grow: 1.6, alpha: 0.3, color: [0.86, 0.84, 0.8], fadeIn: 0.05 });
+    }
+    // Smoke still lit from inside by the flame behind it.
+    for (let i = 0; i < 2; i++) {
+      const push = (35 + r() * 30) * k;
+      this.smoke.add({
+        x: x + dx * 2 * k, y, z: z + dz * 2 * k, vx: dx * push, vy: r() * 2, vz: dz * push, drag: 4, windage: 0.5,
+        life: 0.22 + r() * 0.12, size: 1.1 * k, grow: 7 * root, alpha: 0.24, color: [1, 0.82, 0.58], fadeIn: 0.1,
+      });
+    }
+    if (k >= 1.6) {
+      // A great gun's blast beats the sea flat and white under the muzzle.
+      for (let i = 0; i < 4 * k; i++) {
+        const a = brg + (r() - 0.5) * 1.5;
+        const d = (6 + r() * 22) * k;
+        const [wx, wz] = [x + Math.sin(a) * d, z - Math.cos(a) * d];
+        this.foam.add({ x: wx, y: this.ocean.height(wx, wz) + 0.35, z: wz, vx: Math.sin(a) * 9, vz: -Math.cos(a) * 9, drag: 1.5, life: 1.8 + r() * 1.6, size: 1.1 * k, grow: 1.4 * k, alpha: 0.26, color: [0.86, 0.93, 0.93], fadeIn: 0.2 });
+        if (i % 2 === 0) this.spray.add({ x: wx, y: 0.6, z: wz, vx: Math.sin(a) * 14, vy: 3 + r() * 4, vz: -Math.cos(a) * 14, gravity: 9, life: 0.6 + r() * 0.4, size: 0.5 * k, grow: 2, alpha: 0.18, color: [0.9, 0.95, 0.95] });
+      }
+    }
+    if (!powder) {
+      // Cordite: little smoke, brown and thin, soon gone.
+      for (let i = 0; i < this.puffs; i++) {
+        const push = (20 + r() * 70) * k;
+        const g = 0.32 + r() * 0.2;
+        this.smoke.add({
+          x: x + dx * (2 + r() * 5) * k, y: y + r() * k, z: z + dz * (2 + r() * 5) * k, vx: dx * push + (r() - 0.5) * 10 * k, vy: r() * 4 * k, vz: dz * push + (r() - 0.5) * 10 * k,
+          drag: 2.6, windage: 0.75, life: 2.5 + r() * 3.5, size: (1.4 + r() * 1.2) * k, grow: (5 + r() * 5) * root, alpha: 0.22 + r() * 0.12, color: [g * 1.5, g * 1.12, g * 0.78], fadeIn: 0.04,
+        });
+      }
+      return;
+    }
+    // The slow, rolling heart of the cloud, which hangs about the gunports.
+    for (let i = 0; i < Math.ceil(this.puffs / 3); i++) {
+      const g = 0.58 + r() * 0.14;
+      this.smoke.add({
+        x: x + dx * (1 + r() * 2), y: y + r() * 0.6, z: z + dz * (1 + r() * 2), vx: dx * (6 + r() * 10) * k + (r() - 0.5) * 5, vy: 0.6 + r() * 1.6, vz: dz * (6 + r() * 10) * k + (r() - 0.5) * 5,
+        drag: 1.6, windage: 0.75, life: 7 + r() * 7, size: (1.5 + r()) * k, grow: (3.5 + r() * 3) * root, alpha: 0.26 + r() * 0.1, color: [g, g * 0.97, g * 0.93], fadeIn: 0.06,
+      });
+    }
     for (let i = 0; i < this.puffs * (k > 1 ? 2 : 1); i++) {
       const push = (12 + r() * 62) * k;
       const g = 0.8 + r() * 0.16;

@@ -127,8 +127,27 @@ function timber(spec: ShipSpec, liv: Livery, lines: Lines): Solid[] {
           const long = CARRIAGE.long * length;
           const axis = deck.y - d;
           const wide = breech * 2 + 0.24;
-          parts.push(box(long, axis - 0.22, wide, x, y - axis / 2 + 0.06, -f, '#7d4028'));
-          for (const k of [-0.33, 0.33]) parts.push(box(0.34, 0.34, wide + 0.28, x + k * long, y - axis + 0.17, -f, IRON));
+          // A truck carriage: a bed on two axles, stepped cheeks either side of the gun, four small wheels, and the quoin under the breech.
+          const wood = '#7d4028';
+          const floor = y - axis;
+          const truck = Math.min(0.24, axis * 0.3);
+          parts.push(box(long, 0.1, wide, x, floor + truck + 0.05, -f, wood));
+          parts.push(box(long * 0.22, 0.12, breech * 1.3, x - s * long * 0.3, floor + truck + 0.16, -f, wood));
+          for (const side of [-1, 1]) {
+            const z = -f + side * (wide / 2 - 0.05);
+            const rise = axis - truck - 0.1;
+            // Each cheek steps down towards the breech, where the crew's handspikes find a purchase.
+            [[0.32, 1, 0.36], [0.02, 0.72, 0.3], [-0.26, 0.44, 0.28]].forEach(([at, h, share]) =>
+              parts.push(box(long * share, rise * h, 0.1, x + s * at * long, floor + truck + 0.1 + (rise * h) / 2, z, wood)));
+            // The capsquare that holds the trunnion down.
+            parts.push(box(long * 0.16, 0.035, 0.11, x + s * 0.3 * long, y + 0.02, z, IRON));
+            for (const k of [-0.32, 0.32])
+              parts.push(paint(new THREE.CylinderGeometry(truck, truck, 0.09, 8).rotateX(Math.PI / 2).translate(x + k * long, floor + truck, z + side * 0.1), '#5e3220'));
+          }
+          for (const k of [-0.32, 0.32]) parts.push(box(0.12, 0.12, wide + 0.12, x + k * long, floor + truck, -f, IRON));
+          // The breeching: a heavy rope from the ship's side round the cascabel, that stops her recoil.
+          for (const side of [-1, 1])
+            lines.path(v(s * sideAt(spec, f, deck.y) - s * 0.05, y - 0.05, -f + side * (wide / 2 + 0.5)), v(x - s * long * 0.2, y - 0.2, -f + side * (wide / 2 + 0.18)), v(x - s * long * 0.62, y - 0.02, -f));
         } else {
           // Lids triced up, painted red inside.
           const lid = (dy: number, color: string) =>

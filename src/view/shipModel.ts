@@ -374,6 +374,34 @@ function flagTexture([field, mark]: [string, string]): THREE.Texture {
   return t;
 }
 
+/**
+ * A muzzle-loading gun, one unit long with its muzzle at +x, and as thick as its muzzle is one unit through:
+ * cascabel, base ring, two reinforces stepping down to the chase, the swell of the muzzle, the bore and the trunnions.
+ */
+function cannon(): THREE.BufferGeometry {
+  const profile: [number, number][] = [
+    [0, -0.6], [0.42, -0.592], [0.55, -0.57], [0.5, -0.55], [0.32, -0.535], [0.95, -0.515],
+    [1.62, -0.5], [1.62, -0.482], [1.5, -0.478], [1.4, -0.2], [1.5, -0.196], [1.5, -0.182], [1.32, -0.178],
+    [1.24, 0.05], [1.32, 0.054], [1.32, 0.066], [1.16, 0.07], [0.93, 0.4], [1.0, 0.43], [1.24, 0.468], [1.26, 0.488], [1.08, 0.5], [0.52, 0.5],
+  ];
+  const tube = paint(new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), 12), '#ffffff');
+  const bore = paint(new THREE.CylinderGeometry(0.52, 0.52, 0.02, 12).translate(0, 0.489, 0), '#050505');
+  const trunnions = paint(new THREE.CylinderGeometry(0.5, 0.5, 4.1, 8).rotateX(Math.PI / 2).translate(0, -0.07, 0), '#ffffff');
+  return mergeGeometries([tube, bore, trunnions]).rotateZ(-Math.PI / 2);
+}
+
+/** A built-up naval rifle lying along -z, its breech at the origin: hoops stepping down to the chase, and a slight swell at the muzzle. */
+function rifle(length: number, bore: number, color: string): THREE.BufferGeometry {
+  const r = (k: number) => k * bore;
+  const profile: [number, number][] = [
+    [r(0.98), 0], [r(0.98), 0.16], [r(0.86), 0.165], [r(0.84), 0.36], [r(0.74), 0.365], [r(0.68), 0.6], [r(0.62), 0.605],
+    [r(0.5), 0.955], [r(0.56), 0.97], [r(0.56), 1], [r(0.3), 1],
+  ];
+  const tube = paint(new THREE.LatheGeometry(profile.map(([x, y]) => new THREE.Vector2(x, y * length)), 16), color);
+  const dark = paint(new THREE.CylinderGeometry(r(0.3), r(0.3), 0.05, 12).translate(0, length - 0.06, 0), '#050505');
+  return mergeGeometries([tube, dark]).rotateX(-Math.PI / 2);
+}
+
 interface MastView {
   root: THREE.Group;
   yards: THREE.Group;
@@ -462,8 +490,11 @@ export class ShipModel {
     this.crew = new CrewModel(ship, crewSpots(spec), liv.flag[0]);
     this.addFine(this.root, small, ropes, this.crew.group);
 
-    const barrelGeo = new THREE.CylinderGeometry(1, 1.5, 1, 8).rotateZ(-Math.PI / 2);
-    const iron = new THREE.MeshStandardMaterial({ color: BRASS, roughness: 0.5, metalness: 0.4 });
+    const barrelGeo = cannon();
+    // Before iron founding was trusted, great guns were cast in bronze.
+    const iron = new THREE.MeshStandardMaterial(spec.year < 1700
+      ? { color: '#8a6a34', roughness: 0.42, metalness: 0.55, vertexColors: true }
+      : { color: BRASS, roughness: 0.46, metalness: 0.45, vertexColors: true });
     const battery = () => {
       const m = new THREE.InstancedMesh(barrelGeo, iron, ship.guns[1].length);
       m.castShadow = true;
@@ -550,7 +581,7 @@ export class ShipModel {
     const bore = Math.cbrt(mine[0].shot / 2998);
     const guns = mine.map((_, i) => {
       const k = i - (mine.length - 1) / 2;
-      const tube = paint(new THREE.CylinderGeometry(0.48 * bore, 0.85 * bore, length, 14).rotateX(-Math.PI / 2), liv.hull);
+      const tube = rifle(length, bore, liv.hull).translate(0, 0, length / 2);
       const bag = paint(new THREE.CylinderGeometry(0.95 * bore, 1.15 * bore, 2.4 * q, 14).rotateX(-Math.PI / 2).translate(0, 0, length / 2 - 2 * q), '#cfc6b0');
       const m = new THREE.Mesh(mergeGeometries([tube, bag]), wood);
       m.position.set(k * t.gap, H * 0.45, out);
