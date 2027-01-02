@@ -867,7 +867,7 @@ export class Scene {
       if (other !== subject && toMe < 0.7) d = Math.min(d, Math.max(22, gap - subject.spec.beam));
       cam.position.copy(this.beside).addScaledVector(way, -d);
     }
-    cam.position.y = Math.max(cam.position.y, this.ocean.height(cam.position.x, cam.position.z) + 1.4);
+    cam.position.y = Math.max(cam.position.y, this.ocean.height(cam.position.x, cam.position.z, true) + 1.4);
     const t = performance.now() / 1000;
     const jolt = this.calm ? 0 : this.shake * this.shake;
     cam.position.x += Math.sin(t * 61) * jolt * 0.35;
@@ -915,6 +915,7 @@ export class Scene {
     };
     this.ocean.ships(world.ships.filter((s) => s.status !== 'sunk').map((s) => ({ s, d: far(s) })).sort((a, b) => a.d - b.d).map((q) => q.s));
     this.ocean.update(simDt, world.wind, this.focus, Math.max(1, this.zoomNow / 950));
+    this.ocean.simulate(this.renderer, simDt);
     // Ships the camera can't see are left alone: a fleet of sixty is a lot of canvas.
     const view = this.zoomNow * (0.55 + 0.4 * Math.max(1, this.camera.aspect)) + 150;
     // People only move about on the few ships near enough to see them do it.
@@ -959,12 +960,12 @@ export class Scene {
     // True to life, your own smoke would hide everything you came to see.
     this.smoke.veil.value.set(this.view === 'deck' ? 0.5 : low ? 0.75 : 1, this.view === 'deck' ? 70 : low ? 25 : 8);
     if (simDt > 0) this.wakes(world, simDt);
-    this.boats.update(simDt, world.ships, (x, z) => this.ocean.height(x, z));
+    this.boats.update(simDt, world.ships, (x, z) => this.ocean.height(x, z, true));
     const wx = -Math.sin(world.wind.from) * 7 * world.wind.strength;
     const wz = Math.cos(world.wind.from) * 7 * world.wind.strength;
     for (const p of [this.smoke, this.wisps, this.foam, this.spray, this.flash]) p.update(simDt, wx, wz);
 
-    this.debris.update(simDt, (x, z) => this.ocean.height(x, z), (x, z) => this.splash(x, z, 0.3), low ? 0.5 : 1); // oversized, to be seen from above
+    this.debris.update(simDt, (x, z) => this.ocean.height(x, z, true), (x, z) => this.splash(x, z, 0.3), low ? 0.5 : 1); // oversized, to be seen from above
     const o = new THREE.Object3D();
     const n = Math.min(MAX_SHOTS, world.shots.length);
     for (let i = 0; i < n; i++) {

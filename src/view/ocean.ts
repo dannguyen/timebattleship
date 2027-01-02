@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { clamp } from '../sim/math';
 import type { Ship, Wind } from '../sim/ship';
 import { SUN } from './particles';
+import { SeaField } from './seaField';
 import { NOISE } from './surface';
 
 /** [angle from wind, amplitude, wavelength]. Evaluated in both JS (ship motion) and GLSL (surface). */
@@ -46,6 +47,16 @@ const WATER = /* glsl */ `
   uniform vec4 uRings[${RINGS}];
   varying float vCalm;
   varying vec3 vSea;
+  // The way the sea is running, and the patch of small waves that repeats along it.
+  uniform vec2 uRun;
+  uniform sampler2D uWaves2;
+
+  // Height, slope over the ground, and foam.
+  vec4 swatch(sampler2D t, vec2 p, float tile) {
+    vec2 across = vec2(-uRun.y, uRun.x);
+    vec4 v = texture2D(t, vec2(dot(p, uRun), dot(p, across)) / tile);
+    return vec4(v.r, uRun * v.g + across * v.b, v.a);
+  }
 
   vec2 bent(vec2 p) {
     return p${BENDS.map(([x, z, a, b]) => ` + vec2(${a.toFixed(1)}, ${b.toFixed(1)}) * sin(dot(p, vec2(${x}, ${z})))`).join('')};
@@ -116,7 +127,9 @@ export class Ocean {
     uShipCount: { value: 0 },
     uRings: { value: Array.from({ length: RINGS }, () => new THREE.Vector4(0, 0, 99, 0)) },
     uSun: { value: SUN },
+    uRun: { value: new THREE.Vector2(0, 1) },
   };
+  private field = new SeaField();
   private nextRing = 0;
   private time = 0;
   private windAngle: number | null = null;
@@ -125,7 +138,8 @@ export class Ocean {
     const geo = new THREE.PlaneGeometry(SIZE, SIZE, CELLS, CELLS).rotateX(-Math.PI / 2);
     const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5, metalness: 0 });
     mat.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, this.uniforms, mirror);
+      Object.assign(sh.uniforms, this.uniforms, mirror, this.field.uniforms);
+      const [TA, TB] = [this.field.waves.band.tile.toFixed(1), this.field.ripples.band.tile.toFixed(1)];
       const common = WATER;
       sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\n${common}`).replace(
         '#include <begin_vertex>',
@@ -141,7 +155,10 @@ export class Ocean {
           float carry = i < ${LONG} ? vCalm : uLow * (1.0 - smoothstep(50.0, 130.0, length(position.xz)));
           transformed.y += carry * w.z * ${PEAK} * (exp(sin(dot(bp, w.xy) - w.w) - 1.0) - ${MEAN});
         }
-        if (uLow > 0.5) transformed.y += stir(wp.xz).x * (1.0 - smoothstep(60.0, 160.0, length(position.xz)));
+        if (uLow > 0.5) {
+          transformed.y += stir(wp.xz).x * (1.0 - smoothstep(60.0, 160.0, length(position.xz)));
+          transformed.y += swatch(uWaves2, wp.xz, ${TA}).x * (1.0 - smoothstep(45.0, 120.0, length(position.xz)));
+        }
         vSea = vec3(wp.x, transformed.y, wp.z);`,
       );
       sh.fragmentShader = sh.fragmentShader
@@ -152,6 +169,8 @@ export class Ocean {
           uniform vec2 uWindDir;
           uniform vec3 uSun;
           uniform sampler2D uMirror;
+          uniform sampler2D uRipples;
+          uniform sampler2D uLace;
           uniform mat4 uMirrorVP;
           ${NOISE}
           const mat2 TURN = mat2(0.80, 0.60, -0.60, 0.80);
@@ -164,53 +183,43 @@ export class Ocean {
             q += bendy * 190.0;
             float g = vnoise(q * vec2(0.0024, 0.0042)) * 0.5 + vnoise(TURN * q * vec2(0.0083, 0.0110) + 5.0) * 0.31 + vnoise(q * 0.027 + uTime * 0.03) * 0.19;
             return smoothstep(0.24, 0.76, g);
-          }
-          // Chop in several sizes, each running a little off the wind from the last, and pushed about by the one before.
-          float chop(vec2 p) {
-            vec2 q = alongWind(p) * vec2(1.0, 0.46) - vec2(uTime * 2.2, 0.0);
-            float big = vnoise(q * 0.105);
-            q += (big - 0.5) * vec2(3.2, -2.4);
-            float a = big * 0.72 + vnoise(TURN * q * 0.24 + vec2(7.1, uTime * 0.10)) * 0.62;
-            a += (1.0 - abs(2.0 * vnoise(TURN * TURN * q * 0.47 - uTime * 0.16) - 1.0)) * 0.34;
-            return a + vnoise(q * 1.07 - uTime * 0.3) * 0.28;
           }`,
         )
-        // From above, a smooth sea would throw the sun back in great muddy patches.
-        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(0.72, roughness, uLow);')
+        // Glassy between ripples too small to see, dull where it's foam.
+        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(mix(mix(0.34, 0.3, uLow), 0.7, smoothstep(0.25, 2.5, px)), 0.95, clamp(cap + froth, 0.0, 1.0));')
+        // From above the sun's glare would wash out half the sea; leave the sparkle.
+        .replace('#include <aomap_fragment>', '#include <aomap_fragment>\nreflectedLight.directSpecular *= mix(0.1, 1.0, uLow);')
         .replace(
           '#include <normal_fragment_maps>',
           /* glsl */ `
           vec2 slope = vec2(0.0);
           vec2 bp = bent(vSea.xz);
-          vec3 ruffle = uLow > 0.5 ? vec3(0.0) : vec3(vnoise(vSea.xz * 0.021), vnoise(TURN * vSea.xz * 0.017 + 50.0), vnoise(TURN * vSea.xz * 0.057));
           for (int i = 0; i < ${WAVES.length}; i++) {
+            // From above, the small waves in the patch do for the short seas.
+            if (i >= ${LONG} && uLow < 0.5) break;
             vec4 w = uWaves[i];
             float ph = dot(bp, w.xy) - w.w;
-            float here = 1.0;
-            // From above, short seas show as ribs unless they come and go and fall out of step.
-            if (i >= ${LONG} && uLow < 0.5) {
-              ph += (i == 7 ? ruffle.y : ruffle.x) * 9.0 + ruffle.z * (i == 8 ? -5.0 : 4.0);
-              here = smoothstep(0.35, 0.8, i == 7 ? ruffle.x : ruffle.y) * 0.8;
-            }
-            slope += here * w.xy * w.z * ${PEAK} * cos(ph) * exp(sin(ph) - 1.0);
+            slope += w.xy * w.z * ${PEAK} * cos(ph) * exp(sin(ph) - 1.0);
           }
-          float e = 0.7;
-          float c0 = chop(vSea.xz);
-          vec2 fine = vec2(chop(vSea.xz + vec2(e, 0.0)) - c0, chop(vSea.xz + vec2(0.0, e)) - c0) / e;
           // Ruffled under a gust, slick between them.
-          slope = (slope * 1.5 + fine * mix(0.28, 0.95, gust)) * mix(0.22, 1.0, vCalm);
+          float rip = mix(0.3, 1.0, gust);
+          vec2 fine = wL.yz * 0.7 + wA.yz + wR.yz * rip * mix(0.75, 1.0, uLow);
+          if (uLow > 0.5) fine += swatch(uRipples, P + 5.3, ${TB} * 0.29).yz * rip * 0.6;
+          slope = slope * 1.5 * mix(0.22, 1.0, vCalm) + fine;
           slope += vec2(stir(vSea.xz + vec2(0.5, 0.0)).x - stirred.x, stir(vSea.xz + vec2(0.0, 0.5)).x - stirred.x) * 2.0;
           normal = normalize((viewMatrix * vec4(normalize(vec3(-slope.x, 1.0, -slope.y)), 0.0)).xyz);
-          // Seen at a low angle, water is mostly sky.
-          float glance = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 4.0) * uLow;
+          vec3 tilt = normalize(vec3(-slope.x, 1.0, -slope.y));
+          vec3 ray = vSea - cameraPosition;
+          float away = length(ray);
+          ray /= away;
+          // Water turned away from you is mostly sky; turned towards you, you see into it.
+          float facing = clamp(dot(tilt, -ray), 0.0, 1.0);
+          float glance = clamp(pow(1.0 - facing, mix(3.0, 4.0, uLow)) * mix(1.15, 1.0, uLow) + 0.05 * uLow, 0.0, 1.0);
+          vec3 back = reflect(ray, tilt);
+          float high = abs(back.y), toSun = max(0.0, dot(vec3(back.x, high, back.z), uSun));
+          vec3 seen = mix(vec3(0.30, 0.38, 0.42), vec3(0.07, 0.17, 0.27), pow(smoothstep(0.0, 0.75, high), 0.65)) + vec3(1.0, 0.78, 0.5) * pow(toSun, 7.0) * 0.14;
+          float foamy = clamp(froth + cap, 0.0, 1.0);
           if (uLow > 0.5) {
-            vec3 tilt = normalize(vec3(-slope.x, 1.0, -slope.y));
-            vec3 ray = vSea - cameraPosition;
-            float away = length(ray);
-            ray /= away;
-            vec3 back = reflect(ray, tilt);
-            float high = abs(back.y), toSun = max(0.0, dot(vec3(back.x, high, back.z), uSun));
-            vec3 seen = mix(vec3(0.30, 0.38, 0.42), vec3(0.07, 0.17, 0.27), pow(smoothstep(0.0, 0.75, high), 0.65)) + vec3(1.0, 0.78, 0.5) * pow(toSun, 7.0) * 0.14;
             // Ships stand in the water upside down, broken up by the waves.
             vec3 bend = back - vec3(ray.x, -ray.y, ray.z);
             vec4 m = uMirrorVP * vec4(vec3(vSea.x, 0.0, vSea.z) + bend * min(away, 150.0) * 0.17, 1.0);
@@ -218,51 +227,65 @@ export class Ocean {
             vec2 rim = smoothstep(vec2(0.0), vec2(0.04), mp) * (1.0 - smoothstep(vec2(0.96), vec2(1.0), mp));
             vec4 ship = texture2D(uMirror, mp) * rim.x * rim.y * smoothstep(0.1, 0.45, vCalm + 0.1);
             seen = seen * (1.0 - ship.a) + min(ship.rgb, vec3(6.0));
-            float foamy = clamp(froth + cap, 0.0, 1.0);
-            glance = min(1.0, glance + 0.05) * (1.0 - foamy * 0.8);
-            diffuseColor.rgb *= 1.0 - glance * 0.75;
-            totalEmissiveRadiance += seen * glance * 0.8;
             // The sun in ten thousand little mirrors.
             totalEmissiveRadiance += vec3(1.0, 0.84, 0.6) * pow(toSun, 420.0) * 7.0 * smoothstep(0.45, 0.75, vnoise(vSea.xz * 2.6 + uTime)) * (1.0 - foamy);
-          }`,
+          }
+          // From above, just the glints.
+          totalEmissiveRadiance += vec3(1.0, 0.92, 0.78) * pow(toSun, 140.0) * 2.4 * (1.0 - foamy) * (1.0 - uLow);
+          glance *= 1.0 - foamy * 0.8;
+          diffuseColor.rgb *= 1.0 - glance * 0.75;
+          totalEmissiveRadiance += seen * glance * 0.8;
+          // Sunlight comes through the thin tops of waves between you and the sun.
+          vec2 level = normalize(ray.xz + 1e-5);
+          float sunward = pow(max(0.0, dot(level, normalize(uSun.xz))), 2.0);
+          float thin = smoothstep(0.1, 1.7, vSea.y + wA.x * 2.2) * clamp(0.5 - dot(tilt.xz, level) * 2.2, 0.0, 1.0);
+          totalEmissiveRadiance += vec3(0.015, 0.200, 0.165) * sunward * thin * mix(0.3, 0.75, uLow) * (1.0 - foamy);`,
         )
         .replace(
           '#include <color_fragment>',
           /* glsl */ `
-          float ch = chop(vSea.xz);
+          vec2 P = vSea.xz;
+          float px = clamp(length(fwidth(P)) * 0.7, 0.0, 6.0);
+          float gust = gusting(P);
+          // Small waves at three sizes: the patch, the patch writ large, and ripples.
+          vec4 wA = swatch(uWaves2, P, ${TA});
+          vec4 wL = swatch(uWaves2, P + vec2(61.0, 23.0), ${TA} * 2.3);
+          vec4 wR = swatch(uRipples, P, ${TB});
           float lift = smoothstep(-1.5, 2.4, vSea.y);
-          vec3 deep = vec3(0.012, 0.062, 0.088);
-          vec3 shoal = vec3(0.038, 0.170, 0.190);
-          float gust = gusting(vSea.xz);
+          // Dark in the troughs, green-lit through the crests.
+          vec3 deep = vec3(0.010, 0.052, 0.082);
+          vec3 mid = vec3(0.018, 0.105, 0.135);
+          vec3 shoal = vec3(0.038, 0.172, 0.178);
+          float body = lift * 0.66 + wA.x * 0.32 + wL.x * 0.10 - (gust - 0.5) * 0.1 + 0.1;
+          vec3 sea = mix(deep, mid, smoothstep(0.0, 0.55, body));
+          sea = mix(sea, shoal, smoothstep(0.45, 1.15, body));
           // Broad drifts of bluer and greener water, and the shadows of clouds passing over it.
-          vec2 wide = vSea.xz * 0.0013;
+          vec2 wide = P * 0.0013;
           wide += (vec2(vnoise(wide * 2.3 + 9.0), vnoise(wide * 2.1 + 31.0)) - 0.5) * 1.5;
           float tint = vnoise(wide) * 0.5 + vnoise(TURN * wide * 2.3) * 0.3 + vnoise(TURN * TURN * wide * 5.1) * 0.2;
-          vec2 sky = vSea.xz * 0.0017 - uWindDir * uTime * 0.012;
+          vec2 sky = P * 0.0017 - uWindDir * uTime * 0.012;
           float shade = smoothstep(0.42, 0.70, vnoise(sky + 40.0) * 0.66 + vnoise(TURN * sky * 2.7) * 0.34);
-          vec3 sea = mix(deep, shoal, clamp(lift * 0.70 + (ch - 0.9) * mix(0.10, 0.30, gust) + 0.20, 0.0, 1.3));
           sea *= mix(vec3(0.92, 0.95, 1.07), vec3(1.05, 1.04, 0.95), smoothstep(0.2, 0.8, tint));
-          sea *= mix(1.12, 0.84, gust) * mix(1.0, 0.74, shade);
-          // Whitecaps break on the crests where it's blowing, wide across the wind, and leave foam streaming down it.
-          float px = clamp(length(fwidth(vSea.xz)) * 0.7, 0.0, 4.0);
-          vec2 wq = alongWind(vSea.xz) - vec2(uTime * 1.6, 0.0);
-          vec2 torn = (vec2(vnoise(wq * 0.34), vnoise(wq * 0.34 + 17.0)) - 0.5) * 4.5;
-          float grain = mix(vnoise((wq + torn) * 0.9) * 0.6 + vnoise((wq - torn) * 2.3) * 0.4, 0.5, smoothstep(0.5, 2.5, px));
-          float soft = 0.09 + px * 0.12;
-          float crest = vSea.y * 0.16 + (ch - 0.98) * 0.35 + (gust - 0.5) * 0.30;
-          float rollers = vnoise((wq + torn) * vec2(0.17, 0.060)) * 0.72 + vnoise((wq + torn * 1.4) * vec2(0.46, 0.21)) * 0.28;
-          float cap = smoothstep(0.945 - soft, 0.945 + soft, rollers + crest * 0.55 + (grain - 0.5) * 0.42);
-          float streak = vnoise((wq + torn * 0.6) * vec2(0.022, 0.30)) * 0.6 + vnoise((wq + torn) * vec2(0.085, 0.62)) * 0.4;
-          float trail = smoothstep(0.60, 0.86, streak + (gust - 0.62) * 0.42) * smoothstep(0.30, 0.72, grain) * gust;
-          sea = mix(sea, vec3(0.16, 0.34, 0.36), trail * 0.38 / (1.0 + px * 0.5));
-          sea = mix(sea, vec3(0.72, 0.80, 0.80), cap * mix(0.40, 0.72, grain) * mix(0.35, 1.0, vCalm) * mix(1.0, 0.3, smoothstep(0.5, 1.5, px)));
+          sea *= mix(1.10, 0.86, gust) * mix(1.0, 0.74, shade);
+          // Crests break where it's blowing, and the foam they leave lingers and drifts downwind.
+          float line = mix(3.2, 1.85, gust) - lift * 0.5 - log2(max(1.0, px / 0.4)) * 0.08;
+          // A crest breaks along its length, which lies across the sea.
+          vec2 crest = vec2(-uRun.y, uRun.x) * 2.4;
+          float broke = max(wA.w, max(swatch(uWaves2, P + crest, ${TA}).w, swatch(uWaves2, P - crest, ${TA}).w) - 0.2);
+          float cover = max(smoothstep(line - 0.2, line + 1.7, broke), smoothstep(line + 0.2, line + 1.9, wL.w)) * 0.85;
+          vec2 lp = P - uWindDir * uTime * 0.25 + (wA.yz + wL.yz) * 2.0;
+          float web = texture2D(uLace, lp / 15.0).r * 0.3 + texture2D(uLace, lp / 15.0 + 0.47).g * 0.25 + texture2D(uLace, lp / 6.0 + 0.61).r * 0.25 + texture2D(uLace, lp / 2.7 + 0.31).g * 0.2;
+          float cap = smoothstep(0.92 - cover, 1.22 - cover, web + 0.12) * smoothstep(0.0, 0.1, cover);
+          // Too far off to see the bubbles, it's a soft smear torn by the wind.
+          float ragged = vnoise(TURN * P * 0.55) * 0.6 + vnoise(P * 1.3) * 0.4;
+          cap = mix(cap, smoothstep(0.25, 1.0, cover * (0.55 + ragged)) * 0.85, smoothstep(0.12, 0.5, px));
+          sea = mix(sea, vec3(0.09, 0.30, 0.30), cover * 0.45);
+          sea = mix(sea, vec3(0.84, 0.90, 0.89), cap * mix(1.0, 0.6, smoothstep(0.5, 1.5, px)));
           // Foam from wakes and splashes breaks up into lace as it dies.
           vec2 stirred = stir(vSea.xz);
-          vec2 fp = vSea.xz + vec2(vnoise(vSea.xz * 0.3 + uTime * 0.2), vnoise(vSea.xz * 0.3 - uTime * 0.17)) * 1.6;
-          float lace = vnoise(fp * 0.55) * 0.5 + vnoise(fp * 1.5 + 4.0) * 0.32 + vnoise(fp * 3.7) * 0.18;
-          float froth = smoothstep(0.94 - stirred.y - px * 0.05, 1.38 - stirred.y + px * 0.05, lace + 0.12) * step(0.02, stirred.y);
+          float froth = smoothstep(0.94 - stirred.y - px * 0.05, 1.38 - stirred.y + px * 0.05, web * 1.1 + 0.2) * step(0.02, stirred.y);
           sea = mix(sea, vec3(0.10, 0.30, 0.31), clamp(stirred.y, 0.0, 1.0) * 0.55);
-          sea = mix(sea, vec3(0.80, 0.87, 0.87), froth * 0.85);
+          sea = mix(sea, vec3(0.86, 0.91, 0.90), froth * 0.9);
           diffuseColor.rgb = sea;`,
         );
     };
@@ -302,12 +325,18 @@ export class Ocean {
     const to = wind.from + Math.PI;
     this.windAngle ??= to;
     this.uniforms.uWindDir.value.set(Math.sin(to), -Math.cos(to));
+    this.uniforms.uRun.value.set(Math.sin(this.windAngle), -Math.cos(this.windAngle));
     WAVES.forEach(([turn, amp, len], i) => {
       const k = (Math.PI * 2) / len;
       const a = this.windAngle! + turn;
       this.uniforms.uWaves.value[i].set(Math.sin(a) * k, -Math.cos(a) * k, amp, Math.sqrt(9.8 * k) * this.time);
     });
     this.place(focus, spread);
+  }
+
+  /** Works out this moment's small waves. Once a frame, before anything is drawn. */
+  simulate(renderer: THREE.WebGLRenderer, dt: number) {
+    this.field.draw(renderer, this.time, dt);
   }
 
   /** Lays the sheet of water under whatever a camera is looking at. */
@@ -331,14 +360,16 @@ export class Ocean {
     for (const g of this.uniforms.uRings.value) g.z = 99;
   }
 
-  height(x: number, z: number): number {
+  /** `fine` adds the small waves, which things smaller than a ship ride over. */
+  height(x: number, z: number, fine = false): number {
     let [bx, bz] = [x, z];
     for (const [kx, kz, a, b] of BENDS) {
       const k = Math.sin(x * kx + z * kz);
       bx += a * k;
       bz += b * k;
     }
-    let y = 0;
+    const run = this.uniforms.uRun.value;
+    let y = fine ? this.field.height(x * run.x + z * run.y, z * run.x - x * run.y) : 0;
     for (const w of this.uniforms.uWaves.value) y += w.z * swell(bx * w.x + bz * w.y - w.w);
     return y;
   }
