@@ -1,4 +1,5 @@
 import { aimHigh, createCaptain } from './sim/ai';
+import { NAKED_EYE } from './sim/intel';
 import { FLEET, MAX_ENEMIES, createBattle, entry, fleetOf, outcome, type Battle, type Outcome } from './sim/battle';
 import { TUNING, type AmmoId } from './sim/config';
 import { leadOn, masked, sideOf, solve } from './sim/gunnery';
@@ -49,6 +50,8 @@ type Lay = { on: Ship; x: number; z: number } | { on: null; bearing: number; ran
 let laid: Lay | null = null;
 /** When the target in view was last still fighting. */
 let lastAlive = 0;
+/** The enemy most lately beaten, for going alongside. */
+let fallen: Ship | null = null;
 /** The player has seen enough of the last ship sinking, and has been told how to say so. */
 let skipped = false;
 let hinted = false;
@@ -98,8 +101,21 @@ function showView() {
 }
 
 const VIEWS: View[] = ['map', 'deck', 'close'];
-const nextView = () => goTo(VIEWS[(VIEWS.indexOf(view) + 1) % VIEWS.length]);
+function nextView() {
+  const next = VIEWS[(VIEWS.indexOf(view) + 1) % VIEWS.length];
+  goTo(next === 'close' && !boardable() ? 'map' : next);
+}
+/** Nobody gets close to an enemy who can still fight. This is the one you could go alongside, if any. */
+function boardable(): Ship | null {
+  const open = (s: Ship | null) => !!s && (s.status === 'struck' || s.status === 'sinking');
+  return open(target) ? target : open(fallen) ? fallen : (battle.enemies.find(open) ?? null);
+}
 function goTo(next: View) {
+  if (next === 'close') {
+    const to = boardable();
+    if (!to) return hud.say('You can’t go alongside until she has struck or is sinking.');
+    target = to;
+  }
   if (glass) scene.raiseGlass(null);
   else if (next === view) return;
   glass = null;
@@ -196,6 +212,7 @@ function startBattle() {
   dazed = false;
   bounced = { me: 0, foe: 0, told: false };
   ended = lastAlive = 0;
+  fallen = null;
   lastSwamp = -99;
   skipped = hinted = false;
   laid = null;
@@ -401,7 +418,8 @@ function updateAim() {
   const left = fightingEnemies();
   // Stay to watch her go for a while before turning to the next.
   if (target.status === 'fighting') lastAlive = battle.world.time;
-  if (target.status !== 'fighting' && left.length && battle.world.time - lastAlive > 8 && !(view === 'close' && target.status === 'sinking')) target = nearestTo(longArm(player.spec) ? target : player, left)!;
+  if (target.status !== 'fighting' && left.length && battle.world.time - lastAlive > 8 && !(view === 'close' && target.status !== 'sunk')) target = nearestTo(longArm(player.spec) ? target : player, left)!;
+  if (view === 'close' && target.status === 'fighting') goTo('map');
   if (laid?.on && laid.on.status !== 'fighting') {
     // She's beaten. Leave the guns pointing where they are until told otherwise.
     const { aim } = player.cmd;
@@ -429,16 +447,12 @@ function layGuns(x: number, y: number) {
   const { player } = battle;
   if (mode !== 'battle' || paused || player.status !== 'fighting') return;
   if (view !== 'map') {
-    const seen = view === 'deck' ? sighted() : target.status === 'fighting' ? { foe: target, x: target.x, z: target.z, off: 0 } : null;
+    const seen = view === 'deck' ? sighted() : null;
     if (seen) {
       const { foe } = seen;
       target = foe;
       const auto = longArm(player.spec) && seen.off < 0.02;
-      if (view === 'close' && !auto) {
-        // Nothing to judge the lead by from over there, so the gunners make their own guess.
-        const at = leadOn(player, foe, player.ammo);
-        laid = { on: foe, x: at.x - foe.x, z: at.z - foe.z };
-      } else laid = { on: foe, x: auto ? 0 : seen.x - trackOf(foe).x, z: auto ? 0 : seen.z - trackOf(foe).z };
+      laid = { on: foe, x: auto ? 0 : seen.x - trackOf(foe).x, z: auto ? 0 : seen.z - trackOf(foe).z };
     } else if (view === 'deck') {
       const p = scene.pick(innerWidth / 2, innerHeight / 2);
       laid = { on: null, bearing: scene.sight.yaw, range: clamp(Math.hypot(p.x - player.x, p.z - player.z), 40, maxRange(player.ammo)) };
@@ -576,6 +590,7 @@ function report(events: WorldEvent[]) {
   // In a great fleet, only the ship you're watching gets the small news.
   const minor = (s: Ship) => enemies.length <= 12 || mine(s) || s === target;
   for (const e of events) {
+    if ((e.type === 'struck' || e.type === 'sinking') && !mine(e.ship)) fallen = e.ship;
     if ((e.type === 'mast' || e.type === 'rudder' || e.type === 'wheel' || e.type === 'ablaze') && !minor(e.ship)) continue;
     if (e.type === 'hit' && e.result.kind === 'rake') mine(e.ship) ? raked++ : raking++;
     if (e.type === 'hit' && e.result.kind === 'armour') mine(e.ship) ? bounced.me++ : bounced.foe++;
@@ -688,7 +703,11 @@ function frame(now: number) {
 
   if (mode !== 'menu') {
     report(events);
-    hud.update(player, target, world.wind);
+    // You know what you've seen: through the glass, or close to.
+    const eyed = glass && mode === 'battle' ? sighted()?.foe : null;
+    for (const e of battle.enemies) if (e === eyed || (e.status !== 'sunk' && Math.hypot(e.x - player.x, e.z - player.z) < NAKED_EYE) || (view === 'close' && e === target)) hud.observe(e, world.time);
+    hud.update(player, target, world.wind, world.time);
+    $<HTMLButtonElement>('#views [data-view=close]').disabled = !boardable();
     hud.track(target, (e) => scene.project(e.x, e.z), player);
   }
   const seen = mode === 'battle' && view === 'deck' ? sighted() : null;

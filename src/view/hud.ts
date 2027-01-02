@@ -1,4 +1,5 @@
 import { AMMO, TUNING, type AmmoId } from '../sim/config';
+import { sizeUp } from '../sim/intel';
 import { clamp, wrap } from '../sim/math';
 import { inIrons, noGo, portsShut, resolve, steamPower, underSteam, type Ship, type Side, type Wind } from '../sim/ship';
 import { firesShell, halfWidth } from '../sim/specs';
@@ -29,6 +30,8 @@ class DeckPlan {
   constructor(
     host: Element,
     private ship: Ship,
+    /** Somebody else's ship: you can see a gun is gone, but not whether it's loaded. */
+    private rough = false,
   ) {
     host.replaceChildren();
     const s = ship.spec;
@@ -92,7 +95,7 @@ class DeckPlan {
     const s = this.ship;
     for (const side of [-1, 1] as const)
       s.guns[side].forEach((g, i) => {
-        const state = !g.alive ? 'lost' : g.deck === 0 && portsShut(s, side) ? 'shut' : g.timer <= 0 ? 'ready' : 'loading';
+        const state = !g.alive ? 'lost' : this.rough ? 'ready' : g.deck === 0 && portsShut(s, side) ? 'shut' : g.timer <= 0 ? 'ready' : 'loading';
         const e = this.guns[side][i];
         if (!e) return;
         if (e.dataset.s !== state) e.dataset.s = state;
@@ -116,7 +119,8 @@ class DeckPlan {
 
 export class Hud {
   private mine!: DeckPlan;
-  private theirs!: DeckPlan;
+  /** What you know of each enemy: her plan and state as last seen, and when that was. */
+  private known = new Map<Ship, { host: HTMLElement; plan: DeckPlan; lines: string[]; at: number | null }>();
   private enemies: Ship[] = [];
   private shown: Ship | null = null;
   private rose: { ship: Element; wedge: Element; wind: Element };
@@ -155,6 +159,7 @@ export class Hud {
     $('#my-name').textContent = player.name;
     this.enemies = enemies;
     this.shown = null;
+    this.known.clear();
     const many = enemies.length > 1;
     $('#foe-fleet').hidden = !many;
     $('#foe-fleet').classList.toggle('dense', enemies.length > 20);
@@ -184,16 +189,33 @@ export class Hud {
     while (this.lines.length > 3) this.lines.shift()!.el.remove();
   }
 
+  private file(s: Ship) {
+    let f = this.known.get(s);
+    if (!f) {
+      const host = document.createElement('div');
+      this.known.set(s, (f = { host, plan: new DeckPlan(host, s, true), lines: [], at: null }));
+    }
+    return f;
+  }
+
+  /** You've had a good look at her. Until the next one, this is what you know. */
+  observe(s: Ship, time: number) {
+    const f = this.file(s);
+    f.plan.update();
+    f.lines = sizeUp(s);
+    f.at = time;
+  }
+
   /** Puts one enemy's plan and name in the corner panel. */
   private show(enemy: Ship) {
     if (this.shown === enemy) return;
     this.shown = enemy;
-    this.theirs = new DeckPlan($('#foe-plan'), enemy);
+    $('#foe-plan').replaceChildren(this.file(enemy).host);
     $('#foe-name').textContent = enemy.name;
     $('#foe-rate').textContent = enemy.spec.rate;
   }
 
-  update(player: Ship, enemy: Ship, wind: Wind) {
+  update(player: Ship, enemy: Ship, wind: Wind, time: number) {
     this.show(enemy);
     this.enemies.forEach((e, i) => {
       const pip = $('#foe-fleet').children[i] as HTMLElement;
@@ -203,7 +225,6 @@ export class Hud {
     const now = performance.now();
     while (this.lines.length && this.lines[0].until < now) this.lines.shift()!.el.remove();
     this.mine.update();
-    this.theirs.update();
 
     this.rose.ship.setAttribute('transform', `rotate(${deg(player.heading)})`);
     this.rose.wedge.setAttribute('transform', `rotate(${deg(wind.from)})`);
@@ -223,18 +244,17 @@ export class Hud {
     $('#sail-name').textContent = (!player.masts.length ? TUNING.steam.mastless : steamPower(player) > 0.3 ? TUNING.steam : TUNING.sailing).levelNames[player.cmd.sail];
     document.querySelectorAll<HTMLElement>('#ammo button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.ammo === player.cmd.ammo)));
 
-    for (const [id, s] of [
-      ['my', player],
-      ['foe', enemy],
-    ] as const) {
-      const r = resolve(s);
-      $(`#${id}-resolve`).style.width = `${r * 100}%`;
-      const trouble = s.fire > 0.08 ? ', on fire' : s.flood > 0.12 ? ', flooding' : '';
-      $(`#${id}-crew`).textContent = `${s.crew} men${trouble}`;
-      $(`#${id}-crew`).classList.toggle('alarm', !!trouble);
-      // With her plan put away, this is the only sign of it.
-      if (id === 'foe') $('#foe-name').classList.toggle('alarm', !!trouble);
-    }
+    $('#my-resolve').style.width = `${resolve(player) * 100}%`;
+    const trouble = player.fire > 0.08 ? ', on fire' : player.flood > 0.12 ? ', flooding' : '';
+    $('#my-crew').textContent = `${player.crew} men${trouble}`;
+    $('#my-crew').classList.toggle('alarm', !!trouble);
+    const { lines, at } = this.file(enemy);
+    const old = at === null ? 0 : time - at;
+    const age = old < 3 ? '' : old < 90 ? `${Math.round(old / 5) * 5 || 5} s ago` : `${Math.round(old / 60)} min ago`;
+    $('#foe-report').textContent = at === null ? 'Not looked over yet' : lines[0];
+    $('#foe-age').textContent = age;
+    $('#foe-more').textContent = lines.slice(1).join('. ');
+    $('#foe').classList.toggle('stale', at === null || old > 30);
     $('#foe-range').textContent = `${Math.round(Math.hypot(enemy.x - player.x, enemy.z - player.z))} m`;
   }
 

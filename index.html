@@ -16,7 +16,7 @@
       <div id="glass" aria-hidden="true"></div>
       <nav id="dock">
         <div id="views" role="group" aria-label="Camera">
-          <button data-view="map" title="Overhead (V cycles the views)">Overhead</button><button data-view="deck" title="On your own deck (V)">On deck</button><button data-view="close" title="Alongside the enemy (V)">Alongside</button><button data-view="glass" title="Spyglass on the enemy, from your own deck (Z)">Spyglass</button>
+          <button data-view="map" title="Overhead (V cycles the views)">Overhead</button><button data-view="deck" title="On your own deck (V)">On deck</button><button data-view="close" title="Alongside an enemy, once she has struck or is going down (V)">Alongside</button><button data-view="glass" title="Spyglass on the enemy, from your own deck (Z)">Spyglass</button>
         </div>
         <div id="panels" class="desk" role="group" aria-label="Panels">
           <button data-panel="ship" title="Plan of your ship: guns, masts, damage (C)"><kbd>C</kbd> Ship</button>
@@ -29,10 +29,10 @@
 
       <section id="foe" aria-label="Enemy ship">
         <header><strong id="foe-name"></strong><span id="foe-range"></span></header>
-        <div class="bar"><i id="foe-resolve"></i></div>
         <div id="foe-fleet" aria-hidden="true" hidden></div>
+        <header><span id="foe-report"></span><span id="foe-age"></span></header>
         <div class="pop">
-          <header><span id="foe-rate"></span><span id="foe-crew"></span></header>
+          <header><span id="foe-more"></span><span id="foe-rate"></span></header>
           <div id="foe-plan"></div>
         </div>
       </section>
@@ -105,8 +105,8 @@
         <div><dt><kbd>H</kbd></dt><dd>Hold fire, or open fire again</dd></div>
         <div><dt><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></dt><dd>Choose what to load</dd></div>
         <div><dt><kbd>Q</kbd></dt><dd>Look at the next enemy. The guns stay put</dd></div>
-        <div><dt><kbd>V</kbd></dt><dd>Change view: overhead, on deck, alongside the enemy. Down there, the mouse looks round</dd></div>
-        <div><dt><kbd>Z</kbd></dt><dd>Spyglass on the enemy. It fills the screen; <kbd>Q</kbd> moves it to the next ship</dd></div>
+        <div><dt><kbd>V</kbd></dt><dd>Change view: overhead, on deck, and alongside an enemy once she has struck or is sinking. Down there, the mouse looks round</dd></div>
+        <div><dt><kbd>Z</kbd></dt><dd>Spyglass on the enemy. It fills the screen, and it’s how you learn what state she’s in; <kbd>Q</kbd> moves it to the next ship</dd></div>
         <div><dt><kbd>G</kbd></dt><dd>On deck: leave the helm and walk, or go back to it. <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> walk, <kbd>Shift</kbd> runs</dd></div>
         <div><dt>Arrows</dt><dd>Helm and sail, at the helm or walking</dd></div>
         <div><dt>Wheel, or <kbd>−</kbd> <kbd>+</kbd></dt><dd>Zoom</dd></div>

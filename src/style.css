@@ -226,6 +226,16 @@ body:not([data-view='deck']) #walk {
   display: block;
   line-height: 1.35;
 }
+#foe-report {
+  color: var(--ink) !important;
+}
+#foe.stale #foe-report,
+#foe.stale .plan {
+  opacity: 0.55;
+}
+#foe-age {
+  white-space: nowrap;
+}
 #foe-range {
   white-space: nowrap;
 }
@@ -320,9 +330,6 @@ body:not([data-view='deck']) #walk {
   display: block;
   height: 100%;
   background: var(--ink);
-}
-#foe .bar i {
-  background: #e06a52;
 }
 #sails {
   display: flex;
@@ -986,4 +993,8 @@ summary {
 }
 .touching #picker button {
   min-height: 40px;
+}
+#dock button:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
