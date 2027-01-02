@@ -144,6 +144,27 @@ export const FLEET: Entry[] = [
     ai: { aimError: 0.045, reaction: 0.5, preferRange: 130 },
   },
   {
+    id: 'dreadnought',
+    names: ['Dreadnought', 'Bellerophon'],
+    blurb: 'The ship that made every other battleship out of date. Ten 12-inch guns in five turrets, two of them out on her sides, so eight fire on either beam. Slower and shorter in reach than what came after.',
+    stubbornness: 1.15,
+    ai: { aimError: 0.03, reaction: 0.6, preferRange: 1000 },
+  },
+  {
+    id: 'hood',
+    names: ['Hood', 'Anson'],
+    blurb: 'Battlecruiser, and for twenty years the biggest warship afloat. Eight 15-inch guns and the speed to choose her distance. Her armour is thinner than a battleship’s of her size, so choose it well.',
+    stubbornness: 1.2,
+    ai: { aimError: 0.024, reaction: 0.5, preferRange: 1500 },
+  },
+  {
+    id: 'fletcher',
+    names: ['Fletcher', 'Nicholas'],
+    blurb: 'Fast, nimble and made of thin plate, with five quick-firing 5-inch guns. Her ten torpedoes can sink anything, but there are no more when they’re gone. Anything that hits her hurts.',
+    stubbornness: 1,
+    ai: { aimError: 0.03, reaction: 0.4, preferRange: 800 },
+  },
+  {
     id: 'yamato',
     names: ['Yamato', 'Musashi'],
     blurb: 'The heaviest battleship ever built. Nine 18-inch guns, each shell a ton and a third, and ten smaller mounts that pick their own targets. Nothing under sail can sink her or outrun her, but shot will kill men and wreck gear on her upperworks. Keep them off.',

@@ -1,7 +1,8 @@
 import { clamp } from '../sim/math';
 import { halfWidth, type ShipSpec } from '../sim/specs';
 import { lightGuns, sheer, steelSheer } from './deck';
-import { BRIDGE, CARRIAGE, EYE, deckBoats, gunSize, mastRadius, sideAt, steamBridge } from './scale';
+import { BRIDGE as YAMATO, CARRIAGE, EYE, deckBoats, gunSize, mastRadius, sideAt, steamBridge } from './scale';
+import { worksOf } from './works';
 
 /* Walking about your own ship. Positions are in her own axes: f forward of midships, s to starboard, in metres. */
 
@@ -116,6 +117,20 @@ function raft(spec: ShipSpec): Solid[] {
 }
 
 function steel(spec: ShipSpec): Solid[] {
+  const works = worksOf(spec);
+  if (works) {
+    const d = spec.deckHeight;
+    const { f, s, r } = works.capstan;
+    return [
+      ...works.blocks.filter((b) => !b.foot).map((b) => block((b.from + b.to) / 2, 0, (b.to - b.from) / 2, b.half + 0.1)),
+      // One raised on a deckhouse swings over your head.
+      ...spec.turrets.map((t) => post(t.f, t.s ?? 0, t.radius * (t.base > 2.5 ? 0.9 : works.swing))),
+      ...spec.secondary.filter((m) => m.y < d + 2.5).map((m) => post(m.f, m.s, m.radius)),
+      ...works.boats.filter((b) => b.y < 1.9).map((b) => block(b.f, b.s, b.length / 2, b.length * 0.14)),
+      ...works.masts.flatMap((m) => (m.tripod ? PORT_AND_STARBOARD.map((side) => post(m.f - 4, side * 2.4, 0.4)) : [])),
+      ...(s ? PORT_AND_STARBOARD : [0]).map((side) => post(f, side * s, r)),
+    ];
+  }
   const house = spec.house!;
   const out = [
     // Turrets are wedges, and swing their corners round well outside the ring.
@@ -198,6 +213,7 @@ export function helm(spec: ShipSpec, rel: number) {
   const d = spec.deckHeight;
   // On the gallery round the tower. Looking aft, you go out along one wing of the bridge or the other, clear of the funnel.
   if (spec.form === 'steel') {
+    const BRIDGE = worksOf(spec)?.bridge ?? YAMATO;
     const out = BRIDGE.gallery - 0.6;
     return { f: BRIDGE.f + Math.max(0, c) * out, s: c > 0 ? n * out : clamp(n * 5, -1, 1) * (out + clamp(-c * 3, 0, 1) * (BRIDGE.wing - 0.4 - out)), y: d + BRIDGE.floor + EYE };
   }

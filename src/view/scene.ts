@@ -13,6 +13,7 @@ import { Particles } from './particles';
 import { HAZE, makeSky } from './sky';
 import { ShipModel, type Livery } from './shipModel';
 import { BODY, Walk, helm } from './walk';
+import { worksOf } from './works';
 import type { Sound } from './audio';
 
 /** By era, then by team. Ochre, varnish and painted upperworks give way to black with gun-deck stripes. */
@@ -39,7 +40,12 @@ const LIVERIES: Record<Era, Livery[]> = {
     { hull: '#25282b', wale: '#25282b', stripe: '#3a3e42', trim: '#4a4f54', sail: '#f4ecd8', flag: ['#1e4f86', '#f4ead0'] },
     { hull: '#2c2624', wale: '#2c2624', stripe: '#453b37', trim: '#7d241c', sail: '#dccdb0', flag: ['#b3271e', '#f0c542'] },
   ],
+  // Plain grey, darker in the first war than the second.
   5: [
+    { hull: '#5d666b', wale: '#5d666b', stripe: '#4d565b', trim: '#737d82', sail: '#f4ecd8', flag: ['#1e4f86', '#f4ead0'] },
+    { hull: '#5f5b54', wale: '#5f5b54', stripe: '#4e4a45', trim: '#787167', sail: '#dccdb0', flag: ['#b3271e', '#f0c542'] },
+  ],
+  6: [
     { hull: '#6f787d', wale: '#6f787d', stripe: '#596166', trim: '#838c90', sail: '#f4ecd8', flag: ['#1e4f86', '#f4ead0'] },
     { hull: '#6b6862', wale: '#6b6862', stripe: '#56534e', trim: '#857f74', sail: '#dccdb0', flag: ['#b3271e', '#f0c542'] },
   ],
@@ -346,6 +352,16 @@ export class Scene {
         if (e.result.exploded && e.weight > 500) this.sound.explosion(this.earshot(e.x, e.z));
         if (e.result.kind !== 'rig' && e.result.kind !== 'deck') e.result.kind === 'armour' ? this.sound.clang(this.earshot(e.x, e.z)) : this.sound.hit(this.earshot(e.x, e.z));
         if (e.ship.id === playerId && e.result.kind !== 'deck') this.shake = Math.min(1, this.shake + 0.18);
+      } else if (e.type === 'launch') {
+        this.sound.splash(this.earshot(e.ship.x, e.ship.z));
+      } else if (e.type === 'torpedo') {
+        // A column of water higher than her masts.
+        for (const k of [3.6, 2.6, 1.6]) this.splash(e.x + (Math.random() - 0.5) * 5, e.z + (Math.random() - 0.5) * 5, k);
+        this.blast(e.x, 3, e.z, 2.4);
+        this.jar(e.x, e.z, 1);
+        this.sound.explosion(this.earshot(e.x, e.z) * 0.6);
+        const o = starboard(e.ship.heading);
+        this.models.get(e.ship.id)?.jolt((e.x - e.ship.x) * o.x + (e.z - e.ship.z) * o.z > 0 ? 1 : -1, 3000);
       } else if (e.type === 'airburst') {
         this.shower(e.x, e.y, e.z);
         this.sound.hit(this.earshot(e.x, e.z));
@@ -564,7 +580,20 @@ export class Scene {
     }
   }
 
+  /** Torpedoes show as lines of bubbles. */
+  private tracks(world: World) {
+    const r = Math.random;
+    for (const t of world.torpedoes)
+      for (let i = 0; i < 2; i++) {
+        const back = r() * 1.5;
+        const x = t.x - Math.sin(t.heading) * back + (r() - 0.5) * 0.6;
+        const z = t.z + Math.cos(t.heading) * back + (r() - 0.5) * 0.6;
+        this.foam.add({ x, y: this.ocean.height(x, z) + 0.35, z, life: 5 + r() * 2, size: 1.1, grow: 0.5, alpha: 0.75, color: [0.86, 0.95, 0.95] });
+      }
+  }
+
   private wakes(world: World, dt: number) {
+    this.tracks(world);
     this.wakeClock += dt;
     if (this.wakeClock < 0.09) return;
     this.wakeClock = 0;
@@ -615,10 +644,12 @@ export class Scene {
           foam(s.x + f.x * q + o.x * w, s.z + f.z * q + o.z * w, -f.x * 3, -f.z * 3, s.engine, 5.5, 1.3, 1.8);
         }
         const g = 0.07 + r() * 0.07;
+        const works = worksOf(s.spec);
+        const u = works?.funnels[(r() * works.funnels.length) | 0];
         if (s.engine > 0.05)
           this.smoke.add({
-            x: s.x + f.x * steam.funnelF, y: s.spec.deckHeight + { raft: 2.2, steel: 24, timber: 12 }[s.spec.form], z: s.z + f.z * steam.funnelF,
-            vx: f.x * s.speed, vy: 5, vz: f.z * s.speed, drag: 0.5, windage: 0.9, life: 6 + r() * 3, size: s.spec.form === 'steel' ? 3.5 : 1.1, grow: 6,
+            x: s.x + f.x * (u?.f ?? steam.funnelF), y: s.spec.deckHeight + (u?.top ?? { raft: 2.2, steel: 24, timber: 12 }[s.spec.form]), z: s.z + f.z * (u?.f ?? steam.funnelF),
+            vx: f.x * s.speed, vy: 5, vz: f.z * s.speed, drag: 0.5, windage: 0.9, life: 6 + r() * 3, size: u?.r ?? (s.spec.form === 'steel' ? 3.5 : 1.1), grow: 6,
             alpha: 0.34 * (0.3 + 0.7 * s.engine), color: [g, g, g * 1.05], fadeIn: 0.04,
           });
       }
@@ -666,7 +697,7 @@ export class Scene {
       // Wrecked mounts and a shot-up bridge smoulder.
       if (s.spec.secondary.length && r() < 0.5) {
         const wrecks = s.spec.secondary.filter((_, i) => s.secondary[i].hp <= 0).map((m) => ({ f: m.f, s: m.s, y: m.y }));
-        if (s.director < 0.7) wrecks.push({ f: 5, s: 0, y: 30 });
+        if (s.director < 0.7) wrecks.push(worksOf(s.spec) ? { f: worksOf(s.spec)!.bridge.f, s: 0, y: s.spec.deckHeight + worksOf(s.spec)!.bridge.floor + 2 } : { f: 5, s: 0, y: 30 });
         const w = wrecks[(r() * wrecks.length) | 0];
         if (w) {
           const g = 0.14 + r() * 0.1;
@@ -965,7 +996,7 @@ class AimOverlay {
     for (const o of [this.arc, this.edge, this.circle, this.rim]) {
       o.position.set(ship.x, 1, ship.z);
       o.rotation.y = -ship.heading + (side < 0 && !turret ? Math.PI : 0);
-      o.scale.setScalar(maxRange(ammo));
+      o.scale.setScalar(maxRange(ammo, ship.spec));
     }
     const range = Math.max(30, sol.landing.range);
     const long = ((2 * AMMO[ammo].speed ** 2) / AMMO[ammo].gravity) * G.sigmaElevation * AMMO[ammo].spread * ship.spec.scatter;
@@ -974,7 +1005,7 @@ class AimOverlay {
       o.position.set(sol.landing.x, 1, sol.landing.z);
       o.rotation.y = -sol.bearing;
       // Type 3 opens over a whole patch of sea.
-      const least = ammo === 'type3' ? TUNING.airburst.radius : turret && longArm(ship.spec) ? 22 : 0;
+      const least = ammo === 'type3' ? TUNING.airburst.radius : turret && longArm(ship.spec) ? (ship.spec.beam > 20 ? 22 : 14) : 0;
       o.scale.set(Math.max(least, wide), 1, Math.max(least, Math.min(long, range * 0.7)));
     }
     const color = !sol.bears ? 0xe5533d : ready > 0.02 ? 0xfff3cf : 0x8fa9ad;

@@ -1,5 +1,5 @@
 import { AMMO, TUNING, type AmmoId } from './config';
-import { bearing, clamp, forward, starboard, wrap, type Rng } from './math';
+import { DEG, bearing, clamp, forward, starboard, wrap, type Rng } from './math';
 import { SIDES, canFire, portsShut, turretAt, type Gun, type Ship, type Side } from './ship';
 import { isBlind } from './specs';
 
@@ -85,7 +85,7 @@ export function solve(s: Ship, side: Side, aim: Ship['cmd']['aim'], ammo: AmmoId
   const wanted = solveElevation(range, high - s.spec.gunHeight, a);
   // A heeled ship depresses her lee guns and lifts her weather guns.
   const tilt = side * s.heel;
-  const laid = clamp(wanted, G.minElevation - tilt, G.maxElevation - tilt);
+  const laid = clamp(wanted, G.minElevation - tilt, s.spec.elevation - tilt);
   const rollError = -side * s.roll * G.rollError;
   const elevation = laid + rollError;
   // Scale the intended range by how far roll and the elevation stops throw the shot off.
@@ -238,12 +238,52 @@ export function serveSecondary(s: Ship, foes: Ship[], clear: (at: { x: number; z
   });
 }
 
+export interface Torpedo {
+  owner: number;
+  x: number;
+  z: number;
+  heading: number;
+  weight: number;
+  speed: number;
+  left: number;
+}
+
+/** Tubes train on either beam, but not near the bow or stern. */
+export const tubesBear = (s: Ship, at: { x: number; z: number }) => {
+  const side = sideOf(s, at);
+  return Math.abs(offBeam(s, side, at)) < 60 * DEG;
+};
+export const tubesReady = (s: Ship) => s.torpedoes > 0 && s.tubesIn <= 0;
+
+/** A salvo in a narrow fan. */
+export function launch(s: Ship, at: { x: number; z: number }): Torpedo[] {
+  const t = s.spec.torpedoes!;
+  const n = Math.min(t.salvo, s.torpedoes);
+  s.torpedoes -= n;
+  s.tubesIn = 4;
+  const side = sideOf(s, at);
+  const fwd = forward(s.heading);
+  const stb = starboard(s.heading);
+  return Array.from({ length: n }, (_, i) => {
+    const k = i - (n - 1) / 2;
+    const out = side * (s.spec.beam / 2 + 2);
+    const x = s.x + fwd.x * -k * 2 + stb.x * out;
+    const z = s.z + fwd.z * -k * 2 + stb.z * out;
+    return { owner: s.id, x, z, heading: bearing(at.x - s.x, at.z - s.z) + k * 1.6 * DEG, weight: t.weight, speed: t.speed, left: t.range };
+  });
+}
+
+/** Where to send a torpedo so that it meets her. */
+export const torpedoLead = (s: Ship, foe: Ship) => lead(s, foe, s.spec.torpedoes?.speed ?? 1, 8);
+
 /** Where a ship holding her course will be when a shot fired now comes down. */
-export function leadOn(s: Ship, foe: Ship, ammo: AmmoId): { x: number; z: number } {
+export const leadOn = (s: Ship, foe: Ship, ammo: AmmoId) => lead(s, foe, AMMO[ammo].speed, 2);
+
+function lead(s: Ship, foe: Ship, speed: number, tries: number): { x: number; z: number } {
   const v = forward(foe.heading);
   let at = { x: foe.x, z: foe.z };
-  for (let i = 0; i < 2; i++) {
-    const flight = Math.hypot(at.x - s.x, at.z - s.z) / AMMO[ammo].speed;
+  for (let i = 0; i < tries; i++) {
+    const flight = Math.hypot(at.x - s.x, at.z - s.z) / speed;
     at = { x: foe.x + v.x * foe.speed * flight, z: foe.z + v.z * foe.speed * flight };
   }
   return at;

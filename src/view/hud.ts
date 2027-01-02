@@ -1,3 +1,4 @@
+import { worksOf } from './works';
 import { AMMO, TUNING, type AmmoId } from '../sim/config';
 import { sizeUp } from '../sim/intel';
 import { clamp, wrap } from '../sim/math';
@@ -60,14 +61,17 @@ class DeckPlan {
       svg('path', { d: `M${-t.f} 0L${-t.f - half / Math.tan(t.blind)} ${-half}L${-L / 2 + 5} ${-half * 0.7}V${half * 0.7}L${-t.f - half / Math.tan(t.blind)} ${half}Z`, class: 'blind' }, root);
       svg('rect', { x: -s.pilotF - 1.7, y: -1.4, width: 3.4, height: 2.8, class: 'turret' }, root);
     }
-    if (s.house) this.tower = svg('rect', { x: -14, width: 12, y: -4, height: 8, rx: 2, class: 'wheel' }, root);
+    const works = worksOf(s);
+    for (const b of works?.blocks.filter((k) => !k.foot) ?? []) svg('rect', { x: -b.to, width: b.to - b.from, y: -b.half, height: b.half * 2, class: 'works' }, root);
+    const wide = s.beam * 0.1;
+    if (s.house) this.tower = svg('rect', { x: works ? -works.bridge.f - wide : -14, width: works ? wide * 2 : 12, y: -wide, height: wide * 2, rx: 2, class: 'wheel' }, root);
     for (const m of s.secondary) this.mounts.push(svg('circle', { cx: -m.f, cy: m.s, r: m.radius * 0.8, class: 'wheel' }, root));
     // One set of guns, whichever side they serve, turning with the gunhouse.
     s.turrets.forEach((t, k) => {
       const house = svg('g', {}, root);
       svg('circle', { r: t.radius, class: 'turret' }, house);
       const mine = ship.guns[1].filter((g) => g.mount === k);
-      const thick = s.form === 'raft' ? 1.1 : 2;
+      const thick = s.form === 'raft' ? 1.1 : Math.min(2, t.radius * 0.35);
       mine.forEach((_, i) => {
         const y = (i - (mine.length - 1) / 2) * t.gap * 1.2;
         this.guns[1].push(svg('rect', { x: 0.5, y: y - thick / 2, width: t.radius + t.barrel + 0.8, height: thick, class: 'gun' }, house));
@@ -85,7 +89,7 @@ class DeckPlan {
         const y = halfWidth(s, wheelF) * side;
         this.wheels.push([side, svg('rect', { x: -wheelF - wheelR, width: wheelR * 2, y: side > 0 ? y - 0.4 : y - 2.4, height: 2.8, rx: 0.6, class: 'wheel' }, root)]);
       }
-      svg('circle', { cx: -funnelF, cy: 0, r: s.form === 'steel' ? 4 : 1.5, class: 'funnel' }, root);
+      for (const u of works?.funnels ?? [{ f: funnelF, r: s.form === 'steel' ? 4 : 1.5 }]) svg('circle', { cx: -u.f, cy: 0, r: u.r, class: 'funnel' }, root);
     }
     for (const m of s.masts) this.masts.push(svg('circle', { cx: -m.f, cy: 0, r: 1.7, class: 'mast' }, root));
     this.rudder = svg('rect', { x: L / 2, y: -0.45, width: 3, height: 0.9, class: 'rudder' }, root);
@@ -102,7 +106,7 @@ class DeckPlan {
         e.style.opacity = state === 'loading' ? String(0.25 + 0.5 * clamp(1 - g.timer / s.spec.reload, 0, 1)) : '1';
       });
     // The plan has the bow to the left, so a relative bearing of zero points there.
-    this.turrets.forEach((e, k) => e.setAttribute('transform', `translate(${-s.spec.turrets[k].f} 0) rotate(${180 - deg(wrap(s.turrets[k] - s.heading))}) scale(1 -1)`));
+    this.turrets.forEach((e, k) => e.setAttribute('transform', `translate(${-s.spec.turrets[k].f} ${s.spec.turrets[k].s ?? 0}) rotate(${180 - deg(wrap(s.turrets[k] - s.heading))}) scale(1 -1)`));
     s.masts.forEach((m, i) => (this.masts[i].dataset.s = !m.standing ? 'lost' : m.hp < 0.45 || m.sail < 0.5 ? 'hurt' : 'ok'));
     const grade = (hp: number) => (hp <= 0 ? 'lost' : hp < 0.6 ? 'hurt' : 'ok');
     this.mounts.forEach((e, i) => (e.dataset.s = grade(s.secondary[i].hp)));
@@ -156,6 +160,14 @@ export class Hud {
         return b;
       }),
     );
+    if (player.spec.torpedoes) {
+      const b = document.createElement('button');
+      b.id = 'tubes';
+      b.title = 'Fire a salvo of torpedoes at the ship you are looking at (R)';
+      b.innerHTML = '<kbd>R</kbd><b>Torpedoes</b> <span></span>';
+      b.onclick = () => (b.blur(), this.fireTubes());
+      $('#ammo').append(b);
+    }
     $('#my-name').textContent = player.name;
     this.enemies = enemies;
     this.shown = null;
@@ -168,6 +180,9 @@ export class Hud {
     $('#log').replaceChildren();
     this.lines = [];
   }
+
+  /** Set by the game. */
+  fireTubes = () => {};
 
   orders(text: string, holding: boolean) {
     const e = $('#orders');
@@ -216,6 +231,11 @@ export class Hud {
   }
 
   update(player: Ship, enemy: Ship, wind: Wind, time: number) {
+    const tubes = document.querySelector<HTMLButtonElement>('#tubes');
+    if (tubes) {
+      tubes.querySelector('span')!.textContent = String(player.torpedoes);
+      tubes.disabled = player.torpedoes === 0;
+    }
     this.show(enemy);
     this.enemies.forEach((e, i) => {
       const pip = $('#foe-fleet').children[i] as HTMLElement;

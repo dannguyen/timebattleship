@@ -62,9 +62,9 @@ export const box = (w: number, h: number, d: number, x: number, y: number, z: nu
   paint(new THREE.BoxGeometry(w, h, d).translate(x, y, z), color);
 
 /** A tapered pole between two points. */
-export function spar(a: THREE.Vector3, b: THREE.Vector3, r0: number, r1: number, color = SPAR) {
+export function spar(a: THREE.Vector3, b: THREE.Vector3, r0: number, r1: number, color = SPAR, sides = 7) {
   const dir = b.clone().sub(a);
-  const g = new THREE.CylinderGeometry(r1, r0, dir.length(), 7);
+  const g = new THREE.CylinderGeometry(r1, r0, dir.length(), sides);
   g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize()));
   const mid = a.clone().add(b).multiplyScalar(0.5);
   return paint(g.translate(mid.x, mid.y, mid.z), color);

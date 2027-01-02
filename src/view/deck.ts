@@ -1,5 +1,6 @@
 import { clamp } from '../sim/math';
 import { halfWidth, type ShipSpec } from '../sim/specs';
+import { worksOf } from './works';
 
 /* The lie of the deck, free of Three.js so that walking on it can be tested. */
 
@@ -25,6 +26,7 @@ export const steelSheer = (spec: ShipSpec, f: number) => {
 /** The battleship's triple light guns along the edge of the deck, wherever there's room. */
 export function lightGuns(spec: ShipSpec) {
   const tubs: { f: number; s: number }[] = [];
+  if (worksOf(spec)) return tubs;
   for (const side of [1, -1])
     for (let f = -62; f <= 44; f += 6.5) {
       const s = side * (halfWidth(spec, f) - 2.6);

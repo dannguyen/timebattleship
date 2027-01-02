@@ -7,6 +7,8 @@ import { BRIDGE, BULWARK, CARRIAGE, HAMMOCKS, HATTED, RAIL, RATLINE, RISER, RUNG
 import { fair, SPAR, box, lift, paint, sheer, spar, v, sternTop } from './shapes';
 import { BODY, beat, breaks, capstan, cathead, deckAt, fifeRail, hatches, quarterRail, solids } from './walk';
 import type { Livery } from './shipModel';
+import { warshipDetail } from './warship';
+import { worksOf } from './works';
 
 /* The small work on a ship: port lids, anchors, boats, rails, rigging and people. */
 
@@ -16,7 +18,7 @@ const PORT_RED = '#8d2a20';
 
 type Solid = THREE.BufferGeometry;
 
-class Lines {
+export class Lines {
   private p: number[] = [];
   seg(a: THREE.Vector3, b: THREE.Vector3) {
     this.p.push(a.x, a.y, a.z, b.x, b.y, b.z);
@@ -29,11 +31,11 @@ class Lines {
   }
 }
 
-const drum = (r: number, h: number, x: number, y: number, z: number, color: string, sides = 10, top = r) =>
+export const drum = (r: number, h: number, x: number, y: number, z: number, color: string, sides = 10, top = r) =>
   paint(new THREE.CylinderGeometry(top, r, h, sides).translate(x, y, z), color);
 const ball = (r: number, x: number, y: number, z: number, color: string) => paint(new THREE.IcosahedronGeometry(r, 1).translate(x, y, z), color);
 
-function surface(q: THREE.Vector3[][], color: string): Solid {
+export function surface(q: THREE.Vector3[][], color: string): Solid {
   const p = q.flatMap(([a, b, c, d]) => [a, b, c, a, c, d].flatMap((k) => [k.x, k.y, k.z]));
   return paint(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(p, 3)), color);
 }
@@ -333,6 +335,8 @@ function raft(spec: ShipSpec, liv: Livery, lines: Lines): Solid[] {
 }
 
 function steel(spec: ShipSpec, liv: Livery, lines: Lines): Solid[] {
+  const works = worksOf(spec);
+  if (works) return warshipDetail(spec, liv, lines, works);
   const { length: L, deckHeight: d, turrets, secondary } = spec;
   const parts: Solid[] = [];
   const rise = (f: number) => {
@@ -559,7 +563,7 @@ export function crewSpots(spec: ShipSpec): [number, number, number, number][] {
     spots.push([0.8, spec.deckHeight + t.height + 0.09, -t.f + 0.8, 0]);
     return spots;
   }
-  const n = form === 'steel' ? 90 : Math.round(clamp(spec.crew / 8, 12, 70));
+  const n = form === 'steel' ? Math.round(clamp(spec.crew / 9, 30, 90)) : Math.round(clamp(spec.crew / 8, 12, 70));
   const things = solids(spec);
   const room = BODY * 0.8;
   for (let tries = 0; spots.length < n && tries < 4000; tries++) {

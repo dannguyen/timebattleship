@@ -47,6 +47,8 @@ export interface Command {
   hold?: boolean;
   /** No order given yet, so turrets stay fore and aft. */
   stow?: boolean;
+  /** Fire a salvo of torpedoes at this point. */
+  torpedo?: { x: number; z: number } | null;
 }
 
 export interface Ship {
@@ -98,6 +100,9 @@ export interface Ship {
   wounds: { fore: number; stb: number; total: number };
   /** How far the worst shell went beyond what it took to fire the magazine. */
   overkill: number;
+  /** Torpedoes left, and seconds until the next mount is ready. */
+  torpedoes: number;
+  tubesIn: number;
 }
 
 export interface Wind {
@@ -165,13 +170,17 @@ export function createShip(
     death: null,
     wounds: { fore: 0, stb: 0, total: 0 },
     overkill: 0,
+    torpedoes: spec.torpedoes?.carried ?? 0,
+    tubesIn: 0,
   };
 }
 
 /** Where a turret stands on the sea. */
 export function turretAt(s: Ship, i: number): { x: number; z: number } {
   const fwd = forward(s.heading);
-  return { x: s.x + fwd.x * s.spec.turrets[i].f, z: s.z + fwd.z * s.spec.turrets[i].f };
+  const { f, s: out = 0 } = s.spec.turrets[i];
+  const stb = starboard(s.heading);
+  return { x: s.x + fwd.x * f + stb.x * out, z: s.z + fwd.z * f + stb.z * out };
 }
 
 /** A big ship pressed by her canvas buries her lower lee gunports, so they have to be shut. */
@@ -351,8 +360,8 @@ export function workShip(s: Ship, dt: number) {
   if (s.rudderHp < 0.6) s.rudderHp = Math.min(0.6, s.rudderHp + D.rudderRepair * hands * dt);
 }
 
-export const maxRange = (ammo: AmmoId) =>
-  (AMMO[ammo].speed ** 2 * Math.sin(2 * TUNING.gunnery.maxElevation)) / AMMO[ammo].gravity;
+export const maxRange = (ammo: AmmoId, spec?: ShipSpec) =>
+  (AMMO[ammo].speed ** 2 * Math.sin(2 * (spec?.elevation ?? TUNING.gunnery.maxElevation))) / AMMO[ammo].gravity;
 
 /** Guns of the age of steel, that open fire from far outside anyone else's reach. */
-export const longArm = (s: ShipSpec) => maxRange(s.ammo[0]) > 1000;
+export const longArm = (s: ShipSpec) => maxRange(s.ammo[0], s) > 1000;

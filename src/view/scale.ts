@@ -1,5 +1,6 @@
 import { clamp } from '../sim/math';
 import { halfWidth, type DeckSpec, type ShipSpec } from '../sim/specs';
+import { worksOf } from './works';
 
 /*
  * How big things are next to a person, in metres. Fittings made for the hand are
@@ -91,7 +92,7 @@ export function sternLights(half: number) {
 }
 
 /** Length of her ensign. */
-export const ensign = (spec: ShipSpec) => (spec.form === 'steel' ? 7.5 : spec.form === 'raft' ? 4.6 : clamp(spec.length * 0.15, 4.6, 9));
+export const ensign = (spec: ShipSpec) => (spec.form === 'steel' ? (worksOf(spec)?.ensign ?? 7.5) : spec.form === 'raft' ? 4.6 : clamp(spec.length * 0.15, 4.6, 9));
 
 /** Height of the floor of a paddle steamer's bridge, which runs from one paddle box to the other. */
 export const steamBridge = ({ deckHeight, steam }: ShipSpec) => Math.max(deckHeight + 2.2, steam!.wheelR + 1.9) + 0.125;

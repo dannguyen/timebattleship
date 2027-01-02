@@ -1,4 +1,4 @@
-import type { AmmoId } from './config';
+import { TUNING, type AmmoId } from './config';
 import { DEG, wrap } from './math';
 
 export interface MastSpec {
@@ -40,9 +40,11 @@ export interface SteamSpec {
   funnelF: number;
 }
 
-/** A revolving gunhouse on the centreline. Its guns are one pivot deck. */
+/** A revolving gunhouse. Its guns are one pivot deck. */
 export interface TurretSpec {
   f: number;
+  /** Distance to starboard of the centreline, for a wing turret. */
+  s?: number;
   radius: number;
   height: number;
   /** Height of its floor above the deck. */
@@ -75,8 +77,18 @@ export interface SecondarySpec {
   arc: number;
 }
 
+/** Torpedoes, fired over either side in salvoes. What she carries is all she has. */
+export interface TorpedoSpec {
+  carried: number;
+  salvo: number;
+  /** Weight of the warhead, in pounds. */
+  weight: number;
+  speed: number;
+  range: number;
+}
+
 /** For grouping and paintwork only. A newer ship wins through her guns, shells, aim and engines. */
-export const ERAS = { 0: '17th century', 1: '18th century', 2: 'Early 19th century', 3: 'Perry’s Black Ships', 4: 'Ironclads', 5: 'Second World War' } as const;
+export const ERAS = { 0: '17th century', 1: '18th century', 2: 'Early 19th century', 3: 'Perry’s Black Ships', 4: 'Ironclads', 5: 'First World War', 6: 'Second World War' } as const;
 export type Era = keyof typeof ERAS;
 
 export interface ShipSpec {
@@ -124,6 +136,9 @@ export interface ShipSpec {
   house: { from: number; to: number; half: number; top: number } | null;
   /** What she can load, the usual choice first. */
   ammo: AmmoId[];
+  /** Furthest her guns can be raised, in radians, which sets their range. */
+  elevation: number;
+  torpedoes: TorpedoSpec | null;
   /** Share of the usual roll she feels. */
   roll: number;
   /** What a hit must match to crack the plating; an 18-pounder point-blank is about 1. 0 = a wooden ship. */
@@ -141,6 +156,10 @@ const masts = (length: number, height: number, main = -0.03, mizzen = -0.32): Ma
 
 const row = (guns: number, y: number, shot: number, from = 0.31, to = -0.42): DeckSpec => ({ guns, y, shot, from, to });
 
+/** One turret's guns, as a deck of their own. Put the muzzles at the height the turret is drawn with. */
+const barbette = (length: number, mount: number, f: number, guns: number, y: number, shot: number): DeckSpec => ({ guns, y, shot, from: f / length, to: f / length, shell: true, pivot: true, mount });
+const sides = <T>(make: (side: 1 | -1) => T[]) => [...make(1), ...make(-1)];
+
 /** Yamato's mounts: 46 cm triples, 15.5 cm triples, 12.7 cm twins. */
 const main = (mount: number, f: number, y: number): DeckSpec => ({ guns: 3, y, shot: 2998, from: f / 263, to: f / 263, shell: true, pivot: true, mount });
 const gunhouse = (f: number, base: number, blindAt: number): TurretSpec => ({
@@ -149,7 +168,7 @@ const gunhouse = (f: number, base: number, blindAt: number): TurretSpec => ({
 const triple = (f: number, s: number, y: number, face: number): SecondarySpec => ({ f, s, y, face, guns: 3, shot: 123, reload: 15, range: 620, radius: 4.2, arc: (s ? 75 : 140) * DEG });
 const twin = (f: number, s: number, side: number): SecondarySpec => ({ f, s, y: 14, face: (side * Math.PI) / 2, guns: 2, shot: 51, reload: 9, range: 480, radius: 2.3, arc: 75 * DEG });
 
-type Draft = Omit<ShipSpec, 'gunHeight' | 'masts' | 'rig' | 'oldRig' | 'castle' | 'tender' | 'weatherly' | 'barque' | 'steam' | 'form' | 'turrets' | 'secondary' | 'pilotF' | 'house' | 'ammo' | 'roll' | 'armour' | 'scatter' | 'era'> & {
+type Draft = Omit<ShipSpec, 'gunHeight' | 'masts' | 'rig' | 'oldRig' | 'castle' | 'tender' | 'weatherly' | 'barque' | 'steam' | 'form' | 'turrets' | 'secondary' | 'pilotF' | 'house' | 'ammo' | 'elevation' | 'torpedoes' | 'roll' | 'armour' | 'scatter' | 'era'> & {
   /** Leave out for a ship with no masts at all. */
   mastHeight?: number;
   rig?: ShipSpec['rig'];
@@ -166,6 +185,8 @@ type Draft = Omit<ShipSpec, 'gunHeight' | 'masts' | 'rig' | 'oldRig' | 'castle' 
   pilotF?: number;
   house?: ShipSpec['house'];
   ammo?: AmmoId[];
+  elevation?: number;
+  torpedoes?: TorpedoSpec;
   roll?: number;
   armour?: number;
   scatter?: number;
@@ -176,7 +197,7 @@ function ship({ mastHeight, ...d }: Draft): ShipSpec {
   const gunHeight = d.decks.reduce((n, k) => n + k.guns * k.y, 0) / guns;
   return {
     rig: 'square', oldRig: false, castle: 0, tender: 1, weatherly: 0, barque: false, steam: null, armour: 0, scatter: 1,
-    form: 'timber', turrets: [], secondary: [], pilotF: 0, house: null, ammo: ['round', 'chain', 'grape'], roll: 1,
+    form: 'timber', turrets: [], secondary: [], pilotF: 0, house: null, ammo: ['round', 'chain', 'grape'], elevation: TUNING.gunnery.maxElevation, torpedoes: null, roll: 1,
     era: d.year < 1700 ? 0 : d.year < 1800 ? 1 : 2,
     ...d,
     gunHeight,
@@ -324,13 +345,58 @@ export const SPECS = {
     turrets: [{ f: 0, radius: 3.25, height: 2.75, base: 0, barrel: 0.6, gap: 2, turn: 0.35, blindAt: 0, blind: 30 * DEG }],
   }),
   /*
+   * Hull, guns, shells, crew and speed are the real ships'. Armour is scaled from the
+   * thickness of the belt against Yamato's, and range is squeezed as hers is. Where
+   * the turrets stand is approximate. Dreadnought's two wing turrets each fire over
+   * their own side only, so her broadside is eight guns of ten; her twenty-seven
+   * 12-pounders are stood for by twelve. Hood was laid down in 1916 and finished
+   * in 1920. The destroyer follows the American Fletcher class.
+   */
+  dreadnought: ship({
+    id: 'dreadnought', rate: '10-gun dreadnought', year: 1906, era: 5, length: 160.6, beam: 25, deckHeight: 6,
+    decks: [barbette(160.6, 0, 50, 2, 9.5, 850), barbette(160.6, 1, 13, 2, 7.9, 850), barbette(160.6, 2, 13, 2, 7.9, 850), barbette(160.6, 3, -25, 2, 8.1, 850), barbette(160.6, 4, -53, 2, 7.9, 850)],
+    crew: 700, maxSpeed: 21, turnRate: 0.1, reload: 12, ignition: 0.15, toughness: 4, scatter: 0.34, armour: 26, roll: 0.25, elevation: 4.4 * DEG,
+    steam: { speed: 21, wheelF: 0, wheelR: 0, funnelF: 21 },
+    form: 'steel', house: { from: -15, to: 38, half: 3, top: 17 }, ammo: ['he', 'ap'],
+    turrets: [
+      { f: 50, base: 2.3, blindAt: Math.PI, blind: 38 * DEG }, { f: 13, s: -7.7, base: 0.7, blindAt: Math.PI / 2, blind: 88 * DEG }, { f: 13, s: 7.7, base: 0.7, blindAt: -Math.PI / 2, blind: 88 * DEG },
+      { f: -25, base: 0.9, blindAt: 0, blind: 42 * DEG }, { f: -53, base: 0.7, blindAt: 0, blind: 35 * DEG },
+    ].map((t) => ({ radius: 3.9, height: 2.7, barrel: 8, gap: 2.2, turn: 0.18, stops: true, ...t })),
+    secondary: sides((side) => [36, 32.5, 29, -7.5, -10.5, -13.5].map((f) => ({ f, s: side * (f > 0 ? 3.1 : 2.2), y: 10.2, guns: 1, shot: 12.5, reload: 6, range: 330, radius: 1, face: (side * Math.PI) / 2, arc: 75 * DEG }))),
+  }),
+  hood: ship({
+    id: 'hood', rate: '8-gun battlecruiser', year: 1920, era: 5, length: 262.3, beam: 31.8, deckHeight: 7,
+    decks: [barbette(262.3, 0, 79, 2, 10.3, 1938), barbette(262.3, 1, 61, 2, 13.5, 1938), barbette(262.3, 2, -58, 2, 12.1, 1938), barbette(262.3, 3, -77, 2, 9.3, 1938)],
+    crew: 1433, maxSpeed: 31, turnRate: 0.082, reload: 8.5, ignition: 0.12, toughness: 5, scatter: 0.26, armour: 29, roll: 0.18, elevation: 7.2 * DEG,
+    steam: { speed: 31, wheelF: 0, wheelR: 0, funnelF: 13 },
+    form: 'steel', house: { from: -42, to: 45, half: 6, top: 24 }, ammo: ['he', 'ap'],
+    turrets: [
+      { f: 79, base: 1.7, blindAt: Math.PI, blind: 35 * DEG }, { f: 61, base: 4.9, blindAt: Math.PI, blind: 35 * DEG },
+      { f: -58, base: 3.5, blindAt: 0, blind: 35 * DEG }, { f: -77, base: 0.7, blindAt: 0, blind: 35 * DEG },
+    ].map((t) => ({ radius: 5.2, height: 3.6, barrel: 11, gap: 2.6, turn: 0.17, stops: true, ...t })),
+    secondary: sides((side) => [33, 21, 9, -3, -15, -27].map((f) => ({ f, s: side * 11, y: 8.9, guns: 1, shot: 82, reload: 10, range: 520, radius: 1.5, face: (side * Math.PI) / 2, arc: 70 * DEG }))),
+  }),
+  fletcher: ship({
+    id: 'fletcher', rate: '5-gun destroyer', year: 1942, era: 6, length: 114.8, beam: 12, deckHeight: 3.6,
+    decks: [barbette(114.8, 0, 39, 1, 6.2, 54), barbette(114.8, 1, 31.5, 1, 8.9, 54), barbette(114.8, 2, -20.5, 1, 7.4, 54), barbette(114.8, 3, -30.5, 1, 7.4, 54), barbette(114.8, 4, -38.5, 1, 4.9, 54)],
+    crew: 329, maxSpeed: 36, turnRate: 0.15, reload: 3, ignition: 0.1, toughness: 1.3, scatter: 0.3, armour: 1, roll: 0.5, elevation: 4.4 * DEG,
+    steam: { speed: 36, wheelF: 0, wheelR: 0, funnelF: 10 },
+    form: 'steel', house: { from: -33, to: 29, half: 3, top: 11 }, ammo: ['he', 'ap'],
+    torpedoes: { carried: 10, salvo: 5, weight: 825, speed: 45, range: 1700 },
+    turrets: [
+      { f: 39, base: 1.6, blindAt: Math.PI, blind: 35 * DEG }, { f: 31.5, base: 4.3, blindAt: Math.PI, blind: 35 * DEG },
+      { f: -20.5, base: 2.8, blindAt: 0, blind: 40 * DEG }, { f: -30.5, base: 2.8, blindAt: 0, blind: 40 * DEG }, { f: -38.5, base: 0.3, blindAt: 0, blind: 35 * DEG },
+    ].map((t) => ({ radius: 1.7, height: 2.1, barrel: 4, gap: 1, turn: 0.6, stops: true, ...t })),
+    secondary: sides((side) => [23, -15].map((f) => ({ f, s: side * (f > 0 ? 2.5 : 1.5), y: f > 0 ? 7.5 : 7, guns: 2, shot: 2, reload: 1.3, range: 380, radius: 0.9, face: (side * Math.PI) / 2, arc: 80 * DEG }))),
+  }),
+  /*
    * Size, guns, shells, crew, speed and armour thickness are the real Yamato's, as
    * completed in 1941. Her guns outrange everything by miles, so range is squeezed
    * the most: 42 km becomes 5. Loading and training are about four times as fast as
    * life, as for everyone; the small guns are held to a slower rate than they managed.
    */
   yamato: ship({
-    id: 'yamato', rate: '9-gun battleship', year: 1941, era: 5, length: 263, beam: 38.9, deckHeight: 8.6,
+    id: 'yamato', rate: '9-gun battleship', year: 1941, era: 6, length: 263, beam: 38.9, deckHeight: 8.6,
     decks: [main(0, 62, 11.2), main(1, 41, 15), main(2, -66, 11.2)],
     crew: 2767, maxSpeed: 27, turnRate: 0.085, reload: 9, ignition: 0.12, toughness: 6, scatter: 0.22, armour: 40, roll: 0.15,
     steam: { speed: 27, wheelF: 0, wheelR: 0, funnelF: -17 },
@@ -348,6 +414,9 @@ export type SpecId = keyof typeof SPECS;
 /** Guns aboard, counting centreline pivots once. */
 export const gunCount = (s: ShipSpec) => s.decks.reduce((n, d) => n + d.guns * (d.pivot ? 1 : 2), 0);
 export const firesShell = (s: ShipSpec) => s.decks.some((d) => d.shell);
+
+/** A steel ship with no armour to speak of. */
+export const thinSkinned = (s: ShipSpec) => s.form === 'steel' && s.armour < 5;
 
 /** Share of a turret ship's guns with a clear field at this angle from the bow. */
 export const clearShare = (s: ShipSpec, rel: number) => s.turrets.filter((t) => !isBlind(t, rel)).length / s.turrets.length;

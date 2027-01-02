@@ -110,6 +110,11 @@ export const TUNING = {
     leak: 0.00005,
     /** Watertight bulkheads hold flooding from the ends to this. */
     floodCap: 0.2,
+    /** A destroyer's side stops nothing. Harm from an 18-pound ball, and how much worse a shell is. */
+    thinHull: 0.0055,
+    thinShell: 2,
+    thinLeak: 0.0003,
+    thinGun: 0.2,
   },
 
   shell: {

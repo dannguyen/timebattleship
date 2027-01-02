@@ -1,5 +1,5 @@
 import { AMMO, TUNING, type AmmoId } from './config';
-import { offBeam, solve } from './gunnery';
+import { offBeam, solve, torpedoLead, tubesBear, tubesReady } from './gunnery';
 import { DEG, Rng, bearing, clamp, forward, wrap } from './math';
 import {
   gunsAlive,
@@ -112,7 +112,7 @@ export function createCaptain(opts: AiOptions): Controller {
 
     const side: Side = offBeam(me, 1, lead) ** 2 < offBeam(me, -1, lead) ** 2 ? 1 : -1;
     const sol = solve(me, side, me.cmd.aim, me.ammo);
-    const inReach = r < maxRange(me.ammo) * (me.ammo === me.spec.ammo[0] || me.ammo === 'ap' ? (isLong(prefer) ? 0.9 : 0.62) : 0.8);
+    const inReach = r < maxRange(me.ammo, me.spec) * (me.ammo === me.spec.ammo[0] || me.ammo === 'ap' ? (isLong(prefer) ? 0.9 : 0.62) : 0.8);
     const ready = loadedFrac(me, side);
     const live = me.guns[side].filter((g) => g.alive).length / me.guns[side].length;
     const raking = Math.abs(Math.cos(bearing(me.x - foe.x, me.z - foe.z) - foe.heading)) > 0.8;
@@ -122,6 +122,14 @@ export function createCaptain(opts: AiOptions): Controller {
       me.cmd.fire = { side, rolling: raking || dist > 150 };
       err = { range: rng.gauss() * aimError, brg: rng.gauss() * aimError * 0.25 };
       steady = 0;
+    }
+
+    // Torpedoes go to ships worth one, near enough that they can't easily turn away.
+    if (me.spec.torpedoes && tubesReady(me) && foe.spec.length > 40) {
+      const at = torpedoLead(me, foe);
+      const run = Math.hypot(at.x - me.x, at.z - me.z);
+      const wait = foe.spec.armour > 20 ? 0.55 : 0.3;
+      if (run < me.spec.torpedoes.range * wait && tubesBear(me, at) && !friendInTheWay(world, me, at)) me.cmd.torpedo = at;
     }
   };
 }

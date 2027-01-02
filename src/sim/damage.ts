@@ -2,7 +2,7 @@ import { AMMO, TUNING } from './config';
 import { clamp, forward, starboard, type Rng } from './math';
 import type { Shot } from './gunnery';
 import { SIDES, type Gun, type Ship, type Side } from './ship';
-import { halfWidth, tierCount } from './specs';
+import { halfWidth, tierCount, thinSkinned } from './specs';
 
 const D = TUNING.damage;
 /** Pounds. Shells past this are a battleship's, and shrug off a mast. */
@@ -139,6 +139,17 @@ function hitSteel(ship: Ship, shot: Shot, p: Local, hw: number, rng: Rng): HitRe
     const shell = shot.shell ? S.shellCasualties * Math.sqrt(heft) * a.charge : 0;
     return kill(ship, grape ? (rng.chance(0.3) ? 1 : 0) : Math.round((S.casualties * blow + shell) * k * rng.range(0, 1.8)));
   };
+  const thin = thinSkinned(ship.spec);
+  /** Nothing keeps a shot out of a destroyer, and everything inside is close together. */
+  const pierced = (k: number) => {
+    const res = soft();
+    res.casualties = hurt(k);
+    const bang = shot.shell ? 1 + S.thinShell * a.charge : 1;
+    ship.hull = Math.max(0, ship.hull - grapeless(S.thinHull * blow * bang));
+    if (p.y < 1.9) ship.leak += grapeless(S.thinLeak * blow * bang);
+    return res;
+  };
+  const grapeless = (n: number) => (grape ? 0 : n);
   const soft = () => {
     const res = result('steel');
     res.exploded = shot.shell;
@@ -148,6 +159,7 @@ function hitSteel(ship: Ship, shot: Shot, p: Local, hw: number, rng: Rng): HitRe
 
   if (p.y < d) {
     if (p.y < -0.5 || hw === 0 || Math.abs(p.s) >= hw) return null;
+    if (thin) return pierced(0.5);
     const belt = p.f > S.beltFrom * L && p.f < S.beltTo * L;
     // It takes a heavy ball, close in, to hole even the thin plating.
     if (belt || shot.weight > HEAVY || blow < 1) return hitArmour(ship, shot, p, rng);
@@ -158,7 +170,17 @@ function hitSteel(ship: Ship, shot: Shot, p: Local, hw: number, rng: Rng): HitRe
     return res;
   }
 
-  if (turrets.some((t) => p.y < d + t.base + t.height && Math.hypot(p.s, p.f - t.f) < t.radius)) return hitArmour(ship, shot, p, rng);
+  const gunhouse = turrets.findIndex((t) => p.y < d + t.base + t.height && Math.hypot(p.s - (t.s ?? 0), p.f - t.f) < t.radius);
+  if (gunhouse >= 0) {
+    if (!thin) return hitArmour(ship, shot, p, rng);
+    const res = pierced(0.5);
+    const g = ship.guns[1].find((k) => k.mount === gunhouse && k.alive);
+    if (g && !grape && rng.chance(S.thinGun * blow)) {
+      destroyGun(ship, 1, g);
+      res.gunsLost = 1;
+    }
+    return res;
+  }
   for (let i = 0; i < secondary.length; i++) {
     const m = secondary[i];
     const state = ship.secondary[i];
@@ -172,7 +194,7 @@ function hitSteel(ship: Ship, shot: Shot, p: Local, hw: number, rng: Rng): HitRe
     return res;
   }
   if (house && p.y < house.top && Math.abs(p.s) < house.half && p.f > house.from && p.f < house.to) {
-    const res = shot.weight > HEAVY ? hitArmour(ship, shot, p, rng) : soft();
+    const res = thin ? pierced(0.4) : shot.weight > HEAVY ? hitArmour(ship, shot, p, rng) : soft();
     res.casualties += hurt(1);
     if (!grape) ship.director = Math.max(0, ship.director - S.director * blow * (shot.shell ? 1.6 : 1));
     return res;
@@ -184,6 +206,16 @@ function hitSteel(ship: Ship, shot: Shot, p: Local, hw: number, rng: Rng): HitRe
     return res;
   }
   return null;
+}
+
+/** Under the armour, where no belt helps. How much it matters goes by the size of the ship. */
+export function strikeTorpedo(ship: Ship, weight: number, f: number, rng: Rng): number {
+  const { length, beam } = ship.spec;
+  const harm = Math.min(1.5, ((36000 / (length * beam * beam)) * weight) / 825) * rng.range(0.8, 1.2);
+  ship.hull = Math.max(0, ship.hull - harm * 0.5);
+  ship.flood = Math.min(1, ship.flood + harm * 0.85);
+  if (f < -0.4 * length && rng.chance(0.6)) ship.rudderHp = Math.min(ship.rudderHp, 0.1);
+  return kill(ship, Math.round(ship.crew * Math.min(0.5, harm * 0.25) * rng.range(0.5, 1.5)));
 }
 
 /** Paddle boxes stand out from the side with the wheels inside. Shot smashes floats and carries on. */

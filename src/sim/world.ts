@@ -1,8 +1,8 @@
 import { AMMO, TUNING } from './config';
 import { friendInTheWay } from './ai';
 import { PLUNGE, awash, beginDeath, shatterHull, wound, type Death } from './death';
-import { dropMast, showerShip, strikeShip, type HitResult } from './damage';
-import { orderFire, serveGuns, serveSecondary, type Shot } from './gunnery';
+import { dropMast, showerShip, strikeShip, strikeTorpedo, toLocal, type HitResult } from './damage';
+import { launch, orderFire, serveGuns, serveSecondary, tubesBear, tubesReady, type Shot, type Torpedo } from './gunnery';
 import { Rng, clamp, forward, starboard, wrap } from './math';
 import { pressure, sailShip, workShip, type Ship, type Side, type Wind } from './ship';
 import { halfWidth } from './specs';
@@ -12,6 +12,8 @@ export type WorldEvent =
   | { type: 'splash'; x: number; z: number; big: boolean; weight: number }
   | { type: 'airburst'; x: number; y: number; z: number }
   | { type: 'hit'; ship: Ship; by: number; weight: number; x: number; y: number; z: number; result: HitResult }
+  | { type: 'launch'; ship: Ship; n: number }
+  | { type: 'torpedo'; ship: Ship; by: number; x: number; z: number }
   | { type: 'mast'; ship: Ship; index: number }
   | { type: 'rudder'; ship: Ship }
   | { type: 'wheel'; ship: Ship }
@@ -41,6 +43,7 @@ export type Controller = (world: World, ship: Ship, dt: number) => void;
 export class World {
   ships: Ship[] = [];
   shots: Shot[] = [];
+  torpedoes: Torpedo[] = [];
   controllers = new Map<number, Controller>();
   events: WorldEvent[] = [];
   time = 0;
@@ -105,6 +108,7 @@ export class World {
     }
     this.collide(dt);
     this.flyShots(dt);
+    this.runTorpedoes(dt);
   }
 
   private fight(ship: Ship, dt: number) {
@@ -115,6 +119,15 @@ export class World {
     if (ship.cmd.fire) {
       orderFire(ship, ship.cmd.fire.side, ship.cmd.fire.rolling, this.rng);
       ship.cmd.fire = null;
+    }
+    ship.tubesIn -= dt;
+    const at = ship.cmd.torpedo;
+    ship.cmd.torpedo = null;
+    if (at && !ship.cmd.hold && tubesReady(ship) && tubesBear(ship, at)) {
+      const fish = launch(ship, at);
+      this.torpedoes.push(...fish);
+      this.lastGun = this.time;
+      this.events.push({ type: 'launch', ship, n: fish.length });
     }
     this.letOff(ship, dt);
     if (!ship.secondary.length) return;
@@ -204,6 +217,27 @@ export class World {
       for (let i = 0; i < steps && !shot.dead; i++) this.fly(shot, tick / steps);
     }
     this.shots = this.shots.filter((s) => !s.dead);
+  }
+
+  private runTorpedoes(dt: number) {
+    for (const t of this.torpedoes) {
+      const d = forward(t.heading);
+      t.x += d.x * t.speed * dt;
+      t.z += d.z * t.speed * dt;
+      t.left -= t.speed * dt;
+      for (const ship of this.ships) {
+        if (ship.id === t.owner || awash(ship)) continue;
+        const at = toLocal(ship, t.x, 0, t.z);
+        if (Math.abs(at.s) > halfWidth(ship.spec, at.f) || Math.abs(at.f) > ship.spec.length / 2) continue;
+        t.left = 0;
+        strikeTorpedo(ship, t.weight, at.f, this.rng);
+        wound(ship, t.x, t.z, t.weight * 4);
+        if (ship.death) ship.death.rate *= 1.5;
+        this.events.push({ type: 'torpedo', ship, by: t.owner, x: t.x, z: t.z });
+        break;
+      }
+    }
+    this.torpedoes = this.torpedoes.filter((t) => t.left > 0);
   }
 
   private fly(shot: Shot, dt: number) {

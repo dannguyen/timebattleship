@@ -4,7 +4,7 @@ import { strikeShip } from '../src/sim/damage';
 import { offBeam, rangeAt, sideOf, solve, solveElevation, type Shot } from '../src/sim/gunnery';
 import { DEG, Rng, bearing, forward, starboard, wrap } from '../src/sim/math';
 import { createShip, inIrons, loadedFrac, portsShut, windAngle, type Ship, workShip } from '../src/sim/ship';
-import { SPECS, gunCount } from '../src/sim/specs';
+import { SPECS, gunCount, isBlind, type SpecId } from '../src/sim/specs';
 import { World } from '../src/sim/world';
 
 const ship = (heading = 0, x = 0, z = 0, id = 1) =>
@@ -511,4 +511,68 @@ describe('the fleet', () => {
     const over = { owner: 9, ammo: 'round' as const, weight: 42, shell: false, x: 1, y: 2.5, z: 10, vx: 130, vy: 0, vz: 0, travelled: 60, dead: false };
     expect(strikeShip(s, over, 1 / 60, new Rng(3))).toBeNull();
   });
+});
+
+describe('torpedoes', () => {
+  const setup = (foe: SpecId, at: { x: number; z: number; heading: number }) => {
+    const world = new World(3);
+    const me = createShip(1, 0, 'me', SPECS.fletcher, { x: 0, z: 0, heading: 0 }, world.rng);
+    const she = createShip(2, 1, 'she', SPECS[foe], at, world.rng);
+    me.speed = she.speed = 0;
+    for (const s of [me, she]) {
+      s.cmd.sail = 0;
+      s.secondary.forEach((m) => (m.timer = 1e9));
+      world.add(s);
+    }
+    return { world, me, she };
+  };
+  const run = (world: World, seconds: number) => {
+    const seen: string[] = [];
+    for (let t = 0; t < seconds; t += 1 / 60) {
+      world.step();
+      seen.push(...world.events.map((e) => e.type));
+      world.events = [];
+    }
+    return seen.filter((t) => t === 'launch' || t === 'torpedo');
+  };
+
+  it('sinks a wooden ship with one salvo, and never hits the ship that fired it', () => {
+    const { world, me, she } = setup('victory', { x: 400, z: 0, heading: 0 });
+    me.cmd.torpedo = { x: 400, z: 0 };
+    expect(run(world, 20)).toContain('torpedo');
+    expect(she.status).not.toBe('fighting');
+    expect(me.hull).toBe(1);
+    expect(me.torpedoes).toBe(5);
+  });
+
+  it('needs several to sink a battleship', () => {
+    const { world, me, she } = setup('yamato', { x: 400, z: 0, heading: 0 });
+    me.cmd.torpedo = { x: 400, z: 0 };
+    run(world, 15);
+    expect(she.status).toBe('fighting');
+    expect(she.hull).toBeLessThan(0.9);
+  });
+
+  it('cannot be fired ahead, while holding fire, or once they have all gone', () => {
+    const { world, me } = setup('victory', { x: 0, z: -400, heading: 0 });
+    me.cmd.torpedo = { x: 0, z: -400 };
+    expect(run(world, 1)).toEqual([]);
+    me.cmd.hold = true;
+    me.cmd.torpedo = { x: 400, z: 0 };
+    expect(run(world, 1)).toEqual([]);
+    me.cmd.hold = false;
+    for (let i = 0; i < 4; i++) {
+      me.cmd.torpedo = { x: -400, z: 0 };
+      run(world, 5);
+    }
+    expect(me.torpedoes).toBe(0);
+  });
+});
+
+it('gives Dreadnought eight guns on either beam, and six ahead', () => {
+  const s = SPECS.dreadnought;
+  const guns = (rel: number) => s.decks.reduce((n, d) => n + (isBlind(s.turrets[d.mount!], rel) ? 0 : d.guns), 0);
+  expect(guns(Math.PI / 2)).toBe(8);
+  expect(guns(-Math.PI / 2)).toBe(8);
+  expect(guns(0)).toBe(6);
 });

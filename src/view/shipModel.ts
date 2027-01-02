@@ -7,6 +7,8 @@ import { sideOf } from '../sim/gunnery';
 import { portsShut, type Ship, type Side, type Wind } from '../sim/ship';
 import { halfWidth, tierCount, type SecondarySpec, type ShipSpec, type TurretSpec } from '../sim/specs';
 import { steelSheer } from './deck';
+import { upperworks } from './warship';
+import { topOf, worksOf } from './works';
 import { crewSpots, figure, hullDetail, mastDetail, sailMap, shipsBoat } from './details';
 import type { Ocean } from './ocean';
 import { BRIDGE, BULWARK, RUN_OUT, SIDE_PLANK, deckBoats, ensign, gunSize, mastRadius, portSize, sideAt, steamBridge, sternLights, topSize, yardRadius } from './scale';
@@ -234,17 +236,20 @@ function buildSteel(spec: ShipSpec, liv: Livery): THREE.BufferGeometry {
   const hw = halfWidth(spec, -L / 2 + 0.01);
   quads([[v(-hw, 0, L / 2), v(hw, 0, L / 2), v(hw, top(-L / 2), L / 2), v(-hw, top(-L / 2), L / 2)]], grey);
   // Planked amidships, bare steel at the ends.
+  const works = worksOf(spec);
   const tones = ['#a98c60', '#a18458', '#b09468', '#9c8056'];
   for (let k = 0; k < 14; k++) {
     const wood: THREE.Vector3[][] = [];
     const steel: THREE.Vector3[][] = [];
     for (let i = 0; i < N; i++) {
       const pt = (f: number, u: number) => v((u * 2 - 1) * halfWidth(spec, f) * 0.985, top(f), -f);
-      (at(i) > L * 0.36 || at(i) < -L * 0.37 ? steel : wood).push([pt(at(i), k / 14), pt(at(i), (k + 1) / 14), pt(at(i + 1), (k + 1) / 14), pt(at(i + 1), k / 14)]);
+      ((works && !works.planked) || at(i) > L * 0.36 || at(i) < -L * 0.37 ? steel : wood).push([pt(at(i), k / 14), pt(at(i), (k + 1) / 14), pt(at(i + 1), (k + 1) / 14), pt(at(i + 1), k / 14)]);
     }
     quads(wood, tones[(k * 5) % 4]);
     quads(steel, liv.stripe);
   }
+
+  if (works) return mergeGeometries([...parts, ...upperworks(spec, liv, works)]);
 
   const pillar = (r0: number, r1: number, h: number, y: number, f: number, color: string, x = 0) =>
     parts.push(paint(new THREE.CylinderGeometry(r1, r0, h, 24).translate(x, y + h / 2, -f), color));
@@ -422,7 +427,7 @@ export class ShipModel {
   private knock = 0;
   private knocking = 0;
   private wheels: { side: Side; wheel: THREE.Mesh; cover: THREE.Mesh }[] = [];
-  private gunhouses: { root: THREE.Group; guns: THREE.Mesh[]; out: number }[] = [];
+  private gunhouses: { root: THREE.Group; guns: THREE.Mesh[]; out: number; kick: number }[] = [];
   private small: THREE.Group[] = [];
   private t = Math.random() * 10;
   /** Small work that is only worth drawing close to. */
@@ -491,7 +496,9 @@ export class ShipModel {
       new THREE.MeshStandardMaterial({ map: flagTexture(liv.flag), side: THREE.DoubleSide, roughness: 0.9 }),
     );
     this.flag.castShadow = true;
-    if (spec.form === 'steel') this.flag.position.set(0, spec.deckHeight + 34, 40);
+    const works = worksOf(spec);
+    if (works) this.flag.position.set(0, spec.deckHeight + works.masts[works.masts.length - 1].top * 0.86, -works.masts[works.masts.length - 1].f + 0.3);
+    else if (spec.form === 'steel') this.flag.position.set(0, spec.deckHeight + 34, 40);
     else if (spec.form === 'raft') this.flag.position.set(0, spec.deckHeight + 6.2, spec.length * 0.45);
     else this.flag.position.set(0, spec.deckHeight + 9, spec.length * 0.5);
     this.root.add(this.flag);
@@ -510,30 +517,32 @@ export class ShipModel {
     for (const g of this.fine) g.visible = on;
   }
 
-  /** Three great guns in a wedge of armour, drawn pointing at the bow. */
+  /** Great guns in a wedge of armour, drawn pointing at the bow. */
   private buildGreatTurret(spec: ShipSpec, t: TurretSpec, liv: Livery, wood: THREE.Material) {
     const { f, radius: R, height: H, barrel } = t;
     const root = new THREE.Group();
-    root.position.set(0, spec.deckHeight + t.base, -f);
+    root.position.set(t.s ?? 0, spec.deckHeight + t.base, -f);
+    // Everything in proportion to Yamato's.
+    const q = R / 7.6;
     const slab = (k: number, y0: number, y1: number, color: string) => {
       const pts = [[-0.62, 0.95], [0.62, 0.95], [0.9, 0.25], [0.84, -1.15], [-0.84, -1.15], [-0.9, 0.25]].map(([x, y]) => new THREE.Vector2(x * R * k, y * R * k));
       return paint(new THREE.ExtrudeGeometry(new THREE.Shape(pts), { depth: y1 - y0, bevelEnabled: false }).rotateX(-Math.PI / 2).translate(0, y0, 0), color);
     };
     const house = new THREE.Mesh(
       mergeGeometries([
-        slab(1, 0, H * 0.8, liv.hull), slab(0.92, H * 0.8, H, liv.trim), box(R * 2.15, 1.1, 1.5, 0, H * 0.85, R * 0.72, liv.hull),
+        slab(1, 0, H * 0.8, liv.hull), slab(0.92, H * 0.8, H, liv.trim), box(R * 2.15, 1.1 * q, 1.5 * q, 0, H * 0.85, R * 0.72, liv.hull),
         // Rangefinder lenses, sighting hoods, roof plates, ladders and a dark skirt.
         ...[-1, 1].flatMap((k) => [
-          box(0.5, 0.8, 0.9, k * R * 1.08, H * 0.85, R * 0.72 - 0.5, '#15181a'),
-          box(1, 0.6, 1.4, k * R * 0.5, H + 0.25, -R * 0.35, liv.hull),
-          box(0.7, 0.3, 0.12, k * R * 0.5, H + 0.3, -R * 0.35 - 0.72, '#101214'),
+          box(0.5 * q, 0.8 * q, 0.9 * q, k * R * 1.08, H * 0.85, R * 0.72 - 0.5 * q, '#15181a'),
+          box(q, 0.6 * q, 1.4 * q, k * R * 0.5, H + 0.25 * q, -R * 0.35, liv.hull),
+          box(0.7 * q, 0.3 * q, 0.12, k * R * 0.5, H + 0.3 * q, -R * 0.35 - 0.72 * q, '#101214'),
           box(0.1, H * 0.75, 0.6, k * R * 0.88, H * 0.4, R * 0.35, '#3c4246'),
           box(R * 0.05, 0.05, R * 1.7, k * R * 0.28, H + 0.02, R * 0.05, '#3c4246'),
         ]),
         box(R * 1.5, 0.05, 0.14, 0, H + 0.02, R * 0.1, '#3c4246'),
         slab(1.02, -0.15, 0.15, '#2a2e31'),
         // Light triple mounts on the roof of the raised ones.
-        ...(t.base > 2 || f < 0 ? [-1, 1].flatMap((k) => [
+        ...(!worksOf(spec) && (t.base > 2 || f < 0) ? [-1, 1].flatMap((k) => [
           paint(new THREE.CylinderGeometry(1.5, 1.5, 0.9, 12).translate(k * R * 0.45, H + 0.45, R * 0.35), liv.trim),
           ...[-0.35, 0, 0.35].map((q) => spar(v(k * R * 0.45 + q, H + 1, R * 0.35), v(k * R * 0.45 + q, H + 1.9, R * 0.35 - 1.3), 0.06, 0.04, '#1d1f21')),
         ]) : []),
@@ -542,11 +551,14 @@ export class ShipModel {
     );
     house.castShadow = house.receiveShadow = true;
     root.add(house);
-    const length = barrel + 3;
-    const out = -(R * 0.95 + length / 2 - 2.5);
-    const guns = [-1, 0, 1].map((k) => {
-      const tube = paint(new THREE.CylinderGeometry(0.48, 0.85, length, 14).rotateX(-Math.PI / 2), liv.hull);
-      const bag = paint(new THREE.CylinderGeometry(0.95, 1.15, 2.4, 14).rotateX(-Math.PI / 2).translate(0, 0, length / 2 - 2), '#cfc6b0');
+    const length = barrel + 3 * q;
+    const out = -(R * 0.95 + length / 2 - 2.5 * q);
+    const mine = this.ship.guns[1].filter((g) => g.mount === spec.turrets.indexOf(t));
+    const bore = Math.cbrt(mine[0].shot / 2998);
+    const guns = mine.map((_, i) => {
+      const k = i - (mine.length - 1) / 2;
+      const tube = paint(new THREE.CylinderGeometry(0.48 * bore, 0.85 * bore, length, 14).rotateX(-Math.PI / 2), liv.hull);
+      const bag = paint(new THREE.CylinderGeometry(0.95 * bore, 1.15 * bore, 2.4 * q, 14).rotateX(-Math.PI / 2).translate(0, 0, length / 2 - 2 * q), '#cfc6b0');
       const m = new THREE.Mesh(mergeGeometries([tube, bag]), wood);
       m.position.set(k * t.gap, H * 0.45, out);
       m.castShadow = true;
@@ -554,7 +566,7 @@ export class ShipModel {
       return m;
     });
     this.root.add(root);
-    this.gunhouses.push({ root, guns, out });
+    this.gunhouses.push({ root, guns, out, kick: 3 * q });
   }
 
   private buildSmallMount(m: SecondarySpec, liv: Livery, wood: THREE.Material) {
@@ -562,7 +574,7 @@ export class ShipModel {
     const parts = [box(R * 1.6, R * 0.7, R * 1.9, 0, 0, R * 0.1, liv.hull), box(R * 1.4, 0.2, R * 1.6, 0, R * 0.38, R * 0.1, liv.trim)];
     for (let i = 0; i < m.guns; i++) {
       const x = (i - (m.guns - 1) / 2) * R * 0.42;
-      parts.push(spar(v(x, 0.1, -R * 0.7), v(x, 0.5, -R * 0.7 - R * 1.7), m.shot > 100 ? 0.26 : 0.15, m.shot > 100 ? 0.17 : 0.1, liv.hull));
+      parts.push(spar(v(x, 0.1, -R * 0.7), v(x, 0.5, -R * 0.7 - R * 1.7), m.shot > 60 ? 0.26 : m.shot < 20 ? 0.07 : 0.15, m.shot > 60 ? 0.17 : m.shot < 20 ? 0.05 : 0.1, liv.hull));
     }
     parts.push(box(R * 0.3, 0.3, R * 0.4, -R * 0.45, R * 0.55, 0, liv.hull), box(R * 0.3, 0.3, R * 0.4, R * 0.45, R * 0.55, 0, liv.hull), box(R * 1.62, 0.12, 0.1, 0, -0.1, -R * 0.86, '#2a2e31'), box(R * 0.5, R * 0.45, 0.1, 0, -0.1, R * 1.06, '#3c4246'));
     const mesh = new THREE.Mesh(mergeGeometries(parts), wood);
@@ -599,7 +611,7 @@ export class ShipModel {
       return m;
     });
     this.root.add(root);
-    this.gunhouses.push({ root, guns, out: -R });
+    this.gunhouses.push({ root, guns, out: -R, kick: 0 });
   }
 
   private buildWheels(spec: ShipSpec, liv: Livery, wood: THREE.Material) {
@@ -820,7 +832,7 @@ export class ShipModel {
     const trim = d && whole ? -d.trim * (0.085 * settle + 0.85 * plunge) : 0;
     // Hit all down one side, she rolls right over.
     const list = d ? d.list * (0.3 * settle + (whole ? 1.3 * (1 - 0.6 * Math.abs(d.trim)) : 0.15) * plunge) + lurch : s.flood * 0.08 * (s.id % 2 ? 1 : -1);
-    const tall = Math.max(spec.form === 'steel' ? 44 : 6, ...spec.masts.filter((_, i) => s.masts[i].standing).map((m) => m.height));
+    const tall = Math.max(spec.form === 'steel' ? topOf(spec) : 6, ...spec.masts.filter((_, i) => s.masts[i].standing).map((m) => m.height));
     const depth = settle * spec.deckHeight * 0.62 + (whole ? plunge * ((spec.length / 2) * Math.abs(Math.sin(trim)) + tall * Math.abs(Math.cos(trim) * Math.cos(list)) + 5) : 0);
     this.root.position.set(s.x, (bow + stern) / 2 - s.flood * 1.7 - depth, s.z);
     this.root.rotation.set(Math.atan2(bow - stern, q * 2) * 0.9 * (1 - plunge) + trim, -s.heading, -((s.heel + s.roll) * (1 - settle * 0.7) + list) + this.knock + lean);
@@ -869,7 +881,7 @@ export class ShipModel {
       h.guns.forEach((m, i) => {
         const back = Math.max(this.recoil[1][first + i], this.recoil[-1][first + i]);
         // A monitor hauls her guns right in to load.
-        m.position.z = h.out + (spec.form === 'raft' ? 1.6 * Math.max(back, s.guns[1][i].timer > 2 ? 0.9 : 0) : 3 * back * back);
+        m.position.z = h.out + (spec.form === 'raft' ? 1.6 * Math.max(back, s.guns[1][i].timer > 2 ? 0.9 : 0) : h.kick * back * back);
       });
     });
     this.small.forEach((g, i) => {
@@ -980,7 +992,7 @@ export class ShipModel {
     const plunge = clamp((q - PLUNGE) / (1 - PLUNGE), 0, 1) ** 2;
     const tilt = 0.2 * settle + 0.95 * plunge;
     h.part.rotation.set(h.end * tilt, 0, h.end * 0.12 * settle + d.list * 0.5 * plunge);
-    h.part.position.set(0, -plunge * (h.long * 0.5 * Math.sin(tilt) + (this.ship.spec.form === 'steel' ? 34 : 9) + 3), -h.middle - h.end * settle * this.ship.spec.length * 0.06);
+    h.part.position.set(0, -plunge * (h.long * 0.5 * Math.sin(tilt) + (this.ship.spec.form === 'steel' ? topOf(this.ship.spec) - 10 : 9) + 3), -h.middle - h.end * settle * this.ship.spec.length * 0.06);
     h.part.updateWorldMatrix(true, false);
     h.cut.copy(h.local).applyMatrix4(h.part.matrixWorld);
   }

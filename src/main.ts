@@ -2,7 +2,7 @@ import { aimHigh, createCaptain } from './sim/ai';
 import { NAKED_EYE } from './sim/intel';
 import { FLEET, MAX_ENEMIES, createBattle, entry, fleetOf, outcome, type Battle, type Outcome } from './sim/battle';
 import { TUNING, type AmmoId } from './sim/config';
-import { leadOn, masked, sideOf, solve } from './sim/gunnery';
+import { leadOn, masked, sideOf, solve, torpedoLead, tubesBear, tubesReady } from './sim/gunnery';
 import { bearing, clamp, forward, wrap } from './sim/math';
 import { loadedFrac, longArm, maxRange, portsShut, pressure, swamping, type Ship } from './sim/ship';
 import { ERAS, SPECS, broadsideWeight, gunCount, type SpecId } from './sim/specs';
@@ -56,6 +56,7 @@ let fallen: Ship | null = null;
 let skipped = false;
 let hinted = false;
 let lastSwamp = -99;
+let lastTrack = -99;
 addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && hinted) skipped = true;
 });
@@ -213,7 +214,7 @@ function startBattle() {
   bounced = { me: 0, foe: 0, told: false };
   ended = lastAlive = 0;
   fallen = null;
-  lastSwamp = -99;
+  lastSwamp = lastTrack = -99;
   skipped = hinted = false;
   laid = null;
   proposed = null;
@@ -239,9 +240,38 @@ function fire(rolling: boolean) {
   if (player.cmd.hold) return hud.say(touch ? 'Holding fire. Tap Hold again to open fire.' : 'Holding fire. Press H to open fire.');
   const side = sideOf(player, player.cmd.aim);
   const name = side > 0 ? 'Starboard' : 'Port';
-  if (!solve(player, side, player.cmd.aim, player.ammo).bears) hud.say(masked(player, bearing(player.cmd.aim.x - player.x, player.cmd.aim.z - player.z)) ? 'Pilot house is in the way. Turn her.' : player.spec.turrets.length ? 'Turret’s still swinging round.' : 'Guns won’t bear. Turn her.');
+  if (!solve(player, side, player.cmd.aim, player.ammo).bears) hud.say(masked(player, bearing(player.cmd.aim.x - player.x, player.cmd.aim.z - player.z)) ? (player.spec.form === 'steel' ? 'Our own upperworks are in the way. Turn her.' : 'Pilot house is in the way. Turn her.') : player.spec.turrets.length ? 'Turret’s still swinging round.' : 'Guns won’t bear. Turn her.');
   else if (loadedFrac(player, side) === 0) hud.say(player.spec.turrets.length ? 'Still loading.' : `${name} battery still loading.`);
   else player.cmd.fire = { side, rolling };
+}
+
+/** Torpedoes go at the ship you're looking at. The tubes work out the lead. */
+function fireTorpedoes() {
+  const { player } = battle;
+  if (mode !== 'battle' || paused || player.status !== 'fighting' || !player.spec.torpedoes) return;
+  if (player.cmd.hold) return hud.say('Holding fire. Press H to open fire.');
+  if (!player.torpedoes) return hud.say('No torpedoes left.');
+  if (!tubesReady(player)) return hud.say('Training the next mount.');
+  if (target.status === 'sunk') return hud.say('No target. Press Q for the next ship.');
+  const at = torpedoLead(player, target);
+  if (!tubesBear(player, at)) return hud.say('Tubes won’t bear. Turn your side to her.');
+  if (Math.hypot(at.x - player.x, at.z - player.z) > player.spec.torpedoes.range) return hud.say('Too far for torpedoes.');
+  player.cmd.torpedo = at;
+}
+hud.fireTubes = fireTorpedoes;
+
+/** Lookouts call out tracks running at us. */
+function watchTracks() {
+  const { world, player } = battle;
+  if (world.time - lastTrack < 12) return;
+  for (const t of world.torpedoes) {
+    const [dx, dz] = [player.x - t.x, player.z - t.z];
+    const d = forward(t.heading);
+    const along = dx * d.x + dz * d.z;
+    if (t.owner === player.id || along < 0 || along > 600 || Math.abs(dx * d.z - dz * d.x) > player.spec.length) continue;
+    lastTrack = world.time;
+    return hud.say(`Torpedo tracks to ${sideOf(player, t) > 0 ? 'starboard' : 'port'}! Turn towards them.`, 'bad');
+  }
 }
 
 const plural = (n: number, one: string) => `${n.toLocaleString('en')} ${one}${n === 1 ? '' : 's'}`;
@@ -367,6 +397,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyH') toggleHold();
   if (e.code === 'Space') fire(false);
   if (e.code === 'KeyF') fire(true);
+  if (e.code === 'KeyR') fireTorpedoes();
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('blur', () => {
@@ -455,7 +486,7 @@ function layGuns(x: number, y: number) {
       laid = { on: foe, x: auto ? 0 : seen.x - trackOf(foe).x, z: auto ? 0 : seen.z - trackOf(foe).z };
     } else if (view === 'deck') {
       const p = scene.pick(innerWidth / 2, innerHeight / 2);
-      laid = { on: null, bearing: scene.sight.yaw, range: clamp(Math.hypot(p.x - player.x, p.z - player.z), 40, maxRange(player.ammo)) };
+      laid = { on: null, bearing: scene.sight.yaw, range: clamp(Math.hypot(p.x - player.x, p.z - player.z), 40, maxRange(player.ammo, player.spec)) };
     } else return hud.say('She’s beaten. Press Q for the next ship.');
     return updateAim();
   }
@@ -608,6 +639,11 @@ function report(events: WorldEvent[], watched: Set<Ship>) {
       if (mine(e.ship)) hud.say(`Our ${m} has gone by the board!`, 'bad');
       else hud.say(`${her(e.ship)} ${m} is down!`, 'good');
     }
+    if (e.type === 'launch') {
+      if (mine(e.ship)) hud.say(`Torpedoes away. ${e.ship.torpedoes ? `${e.ship.torpedoes} left` : 'That’s the last of them'}.`);
+      else if (!missed(e.ship)) hud.say(`${she(e.ship)}${many ? ' has' : '’s'} fired torpedoes!`, 'bad');
+    }
+    if (e.type === 'torpedo') mine(e.ship) ? hud.say('We’ve been torpedoed!', 'bad') : hud.say(`Torpedo hit on the ${e.ship.name}!`, 'good');
     if (e.type === 'rudder') mine(e.ship) ? hud.say('Our rudder’s shot away! Rigging tackles.', 'bad') : hud.say(`${her(e.ship)} rudder is gone!`, 'good');
     if (e.type === 'wheel') mine(e.ship) ? hud.say('A paddle wheel’s smashed! She’s pulling to that side.', 'bad') : hud.say(many ? `The ${e.ship.name} has lost a wheel!` : 'One of her wheels is smashed!', 'good');
     if (e.type === 'ablaze') mine(e.ship) ? hud.say('We’re on fire! All hands to the pumps.', 'bad') : hud.say(`${she(e.ship)}${many ? ' is' : '’s'} on fire!`, 'good');
@@ -713,6 +749,7 @@ function frame(now: number) {
     const eyed = glass && mode === 'battle' ? sighted()?.foe : null;
     const watched = new Set(battle.enemies.filter((e) => e === eyed || (e.status !== 'sunk' && Math.hypot(e.x - player.x, e.z - player.z) < NAKED_EYE) || (view === 'close' && e === target)));
     report(events, watched);
+    if (mode === 'battle') watchTracks();
     for (const e of watched) hud.observe(e, world.time);
     hud.update(player, target, world.wind, world.time);
     $<HTMLButtonElement>('#views [data-view=close]').disabled = !boardable();
