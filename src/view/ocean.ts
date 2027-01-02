@@ -6,22 +6,32 @@ import { NOISE } from './surface';
 
 /** [angle from wind, amplitude, wavelength]. Evaluated in both JS (ship motion) and GLSL (surface). */
 const WAVES = [
-  [0.0, 0.95, 112],
-  [0.5, 0.6, 68],
-  [-0.65, 0.42, 44],
-  [0.22, 0.24, 29],
-  [-0.3, 0.13, 17],
-  [0.75, 0.08, 11],
+  // Trains of nearly the same length drift in and out of step, so the swell comes in sets with quiet water between.
+  [0.05, 0.62, 118],
+  [-0.24, 0.5, 97],
+  [0.52, 0.46, 71],
+  [-0.68, 0.34, 53],
+  [0.31, 0.27, 41],
+  [-0.1, 0.2, 31],
+  [0.95, 0.11, 23],
+  [-0.42, 0.11, 17],
+  [0.75, 0.07, 11],
 ] as const;
 
 /** The sheet seen from above is too coarse to carry any waves after these. */
-const LONG = 4;
+const LONG = 6;
 const WAKES = 16;
 const RINGS = 24;
 
 /* Peaked crests and long flat troughs, as real seas have, about a mean of zero. */
 const MEAN = 0.4658;
 const PEAK = 2.1;
+/** Slow bends in the sea, so crests curve and end instead of running ruler-straight: [x, z wavenumbers, metres moved in x, z]. */
+const BENDS = [
+  [0.0093, 0.0061, 11, -7],
+  [-0.0047, 0.0112, 8, 12],
+  [0.0171, -0.0138, 4, 5],
+] as const;
 const swell = (phase: number) => PEAK * (Math.exp(Math.sin(phase) - 1) - MEAN);
 
 const WATER = /* glsl */ `
@@ -36,6 +46,10 @@ const WATER = /* glsl */ `
   uniform vec4 uRings[${RINGS}];
   varying float vCalm;
   varying vec3 vSea;
+
+  vec2 bent(vec2 p) {
+    return p${BENDS.map(([x, z, a, b]) => ` + vec2(${a.toFixed(1)}, ${b.toFixed(1)}) * sin(dot(p, vec2(${x}, ${z})))`).join('')};
+  }
 
   // Height of the water thrown up by ships and shot, and how much foam lies on it.
   vec2 stir(vec2 p) {
@@ -120,11 +134,12 @@ export class Ocean {
         vec3 wp = (modelMatrix * vec4(position, 1.0)).xyz;
         // Far off, the sheet is too coarse to carry the swell.
         vCalm = mix(1.0, 1.0 - smoothstep(250.0, 900.0, length(position.xz)), uLow);
+        vec2 bp = bent(wp.xz);
         for (int i = 0; i < ${WAVES.length}; i++) {
           vec4 w = uWaves[i];
           // Short seas only where the sheet is fine enough to show them.
           float carry = i < ${LONG} ? vCalm : uLow * (1.0 - smoothstep(50.0, 130.0, length(position.xz)));
-          transformed.y += carry * w.z * ${PEAK} * (exp(sin(dot(wp.xz, w.xy) - w.w) - 1.0) - ${MEAN});
+          transformed.y += carry * w.z * ${PEAK} * (exp(sin(dot(bp, w.xy) - w.w) - 1.0) - ${MEAN});
         }
         if (uLow > 0.5) transformed.y += stir(wp.xz).x * (1.0 - smoothstep(60.0, 160.0, length(position.xz)));
         vSea = vec3(wp.x, transformed.y, wp.z);`,
@@ -139,12 +154,25 @@ export class Ocean {
           uniform sampler2D uMirror;
           uniform mat4 uMirrorVP;
           ${NOISE}
-          // Wind-stretched chop, moving downwind.
+          const mat2 TURN = mat2(0.80, 0.60, -0.60, 0.80);
+          // Into the wind's own frame: x downwind, y across it.
+          vec2 alongWind(vec2 p) { return vec2(dot(p, uWindDir), dot(p, vec2(-uWindDir.y, uWindDir.x))); }
+          // How hard it's blowing just here. Gusts run downwind in ragged patches from fifty metres to half a mile.
+          float gusting(vec2 p) {
+            vec2 q = alongWind(p) - vec2(uTime * 6.0, 0.0);
+            vec2 bendy = vec2(vnoise(q * 0.0051 + 3.7), vnoise(q * 0.0047 + 11.3)) - 0.5;
+            q += bendy * 190.0;
+            float g = vnoise(q * vec2(0.0024, 0.0042)) * 0.5 + vnoise(TURN * q * vec2(0.0083, 0.0110) + 5.0) * 0.31 + vnoise(q * 0.027 + uTime * 0.03) * 0.19;
+            return smoothstep(0.24, 0.76, g);
+          }
+          // Chop in several sizes, each running a little off the wind from the last, and pushed about by the one before.
           float chop(vec2 p) {
-            vec2 w = uWindDir;
-            vec2 q = vec2(dot(p, w) - uTime * 2.2, dot(p, vec2(-w.y, w.x)) * 0.42);
-            float a = vnoise(q * 0.16) * 1.1 + vnoise(q * 0.37 + 7.1 + uTime * 0.12) * 0.6;
-            return a + vnoise(q * 0.9 - uTime * 0.25) * 0.26;
+            vec2 q = alongWind(p) * vec2(1.0, 0.46) - vec2(uTime * 2.2, 0.0);
+            float big = vnoise(q * 0.105);
+            q += (big - 0.5) * vec2(3.2, -2.4);
+            float a = big * 0.72 + vnoise(TURN * q * 0.24 + vec2(7.1, uTime * 0.10)) * 0.62;
+            a += (1.0 - abs(2.0 * vnoise(TURN * TURN * q * 0.47 - uTime * 0.16) - 1.0)) * 0.34;
+            return a + vnoise(q * 1.07 - uTime * 0.3) * 0.28;
           }`,
         )
         // From above, a smooth sea would throw the sun back in great muddy patches.
@@ -153,15 +181,24 @@ export class Ocean {
           '#include <normal_fragment_maps>',
           /* glsl */ `
           vec2 slope = vec2(0.0);
+          vec2 bp = bent(vSea.xz);
+          vec3 ruffle = uLow > 0.5 ? vec3(0.0) : vec3(vnoise(vSea.xz * 0.021), vnoise(TURN * vSea.xz * 0.017 + 50.0), vnoise(TURN * vSea.xz * 0.057));
           for (int i = 0; i < ${WAVES.length}; i++) {
             vec4 w = uWaves[i];
-            float ph = dot(vSea.xz, w.xy) - w.w;
-            slope += w.xy * w.z * ${PEAK} * cos(ph) * exp(sin(ph) - 1.0);
+            float ph = dot(bp, w.xy) - w.w;
+            float here = 1.0;
+            // From above, short seas show as ribs unless they come and go and fall out of step.
+            if (i >= ${LONG} && uLow < 0.5) {
+              ph += (i == 7 ? ruffle.y : ruffle.x) * 9.0 + ruffle.z * (i == 8 ? -5.0 : 4.0);
+              here = smoothstep(0.35, 0.8, i == 7 ? ruffle.x : ruffle.y) * 0.8;
+            }
+            slope += here * w.xy * w.z * ${PEAK} * cos(ph) * exp(sin(ph) - 1.0);
           }
           float e = 0.7;
           float c0 = chop(vSea.xz);
           vec2 fine = vec2(chop(vSea.xz + vec2(e, 0.0)) - c0, chop(vSea.xz + vec2(0.0, e)) - c0) / e;
-          slope = (slope * 1.5 + fine * 0.6) * mix(0.22, 1.0, vCalm);
+          // Ruffled under a gust, slick between them.
+          slope = (slope * 1.5 + fine * mix(0.28, 0.95, gust)) * mix(0.22, 1.0, vCalm);
           slope += vec2(stir(vSea.xz + vec2(0.5, 0.0)).x - stirred.x, stir(vSea.xz + vec2(0.0, 0.5)).x - stirred.x) * 2.0;
           normal = normalize((viewMatrix * vec4(normalize(vec3(-slope.x, 1.0, -slope.y)), 0.0)).xyz);
           // Seen at a low angle, water is mostly sky.
@@ -196,16 +233,34 @@ export class Ocean {
           float lift = smoothstep(-1.5, 2.4, vSea.y);
           vec3 deep = vec3(0.012, 0.062, 0.088);
           vec3 shoal = vec3(0.038, 0.170, 0.190);
-          float patches = vnoise(vSea.xz * 0.006 + uTime * 0.004);
-          vec3 sea = mix(deep, shoal, lift * 0.78 + ch * 0.16 + patches * 0.22);
-          // Whitecaps break on the crests.
-          float cap = smoothstep(1.46, 1.95, ch + vSea.y * 0.24) * smoothstep(0.25, 0.8, vnoise(mat2(0.8, 0.6, -0.6, 0.8) * vSea.xz * 0.45) * 0.6 + vnoise(mat2(0.6, -0.8, 0.8, 0.6) * vSea.xz * 1.3) * 0.4);
-          sea = mix(sea, vec3(0.72, 0.80, 0.80), cap * 0.6 * mix(0.35, 1.0, vCalm));
+          float gust = gusting(vSea.xz);
+          // Broad drifts of bluer and greener water, and the shadows of clouds passing over it.
+          vec2 wide = vSea.xz * 0.0013;
+          wide += (vec2(vnoise(wide * 2.3 + 9.0), vnoise(wide * 2.1 + 31.0)) - 0.5) * 1.5;
+          float tint = vnoise(wide) * 0.5 + vnoise(TURN * wide * 2.3) * 0.3 + vnoise(TURN * TURN * wide * 5.1) * 0.2;
+          vec2 sky = vSea.xz * 0.0017 - uWindDir * uTime * 0.012;
+          float shade = smoothstep(0.42, 0.70, vnoise(sky + 40.0) * 0.66 + vnoise(TURN * sky * 2.7) * 0.34);
+          vec3 sea = mix(deep, shoal, clamp(lift * 0.70 + (ch - 0.9) * mix(0.10, 0.30, gust) + 0.20, 0.0, 1.3));
+          sea *= mix(vec3(0.92, 0.95, 1.07), vec3(1.05, 1.04, 0.95), smoothstep(0.2, 0.8, tint));
+          sea *= mix(1.12, 0.84, gust) * mix(1.0, 0.74, shade);
+          // Whitecaps break on the crests where it's blowing, wide across the wind, and leave foam streaming down it.
+          float px = clamp(length(fwidth(vSea.xz)) * 0.7, 0.0, 4.0);
+          vec2 wq = alongWind(vSea.xz) - vec2(uTime * 1.6, 0.0);
+          vec2 torn = (vec2(vnoise(wq * 0.34), vnoise(wq * 0.34 + 17.0)) - 0.5) * 4.5;
+          float grain = mix(vnoise((wq + torn) * 0.9) * 0.6 + vnoise((wq - torn) * 2.3) * 0.4, 0.5, smoothstep(0.5, 2.5, px));
+          float soft = 0.09 + px * 0.12;
+          float crest = vSea.y * 0.16 + (ch - 0.98) * 0.35 + (gust - 0.5) * 0.30;
+          float rollers = vnoise((wq + torn) * vec2(0.17, 0.060)) * 0.72 + vnoise((wq + torn * 1.4) * vec2(0.46, 0.21)) * 0.28;
+          float cap = smoothstep(0.945 - soft, 0.945 + soft, rollers + crest * 0.55 + (grain - 0.5) * 0.42);
+          float streak = vnoise((wq + torn * 0.6) * vec2(0.022, 0.30)) * 0.6 + vnoise((wq + torn) * vec2(0.085, 0.62)) * 0.4;
+          float trail = smoothstep(0.60, 0.86, streak + (gust - 0.62) * 0.42) * smoothstep(0.30, 0.72, grain) * gust;
+          sea = mix(sea, vec3(0.16, 0.34, 0.36), trail * 0.38 / (1.0 + px * 0.5));
+          sea = mix(sea, vec3(0.72, 0.80, 0.80), cap * mix(0.40, 0.72, grain) * mix(0.35, 1.0, vCalm) * mix(1.0, 0.3, smoothstep(0.5, 1.5, px)));
           // Foam from wakes and splashes breaks up into lace as it dies.
           vec2 stirred = stir(vSea.xz);
           vec2 fp = vSea.xz + vec2(vnoise(vSea.xz * 0.3 + uTime * 0.2), vnoise(vSea.xz * 0.3 - uTime * 0.17)) * 1.6;
           float lace = vnoise(fp * 0.55) * 0.5 + vnoise(fp * 1.5 + 4.0) * 0.32 + vnoise(fp * 3.7) * 0.18;
-          float froth = smoothstep(1.0 - stirred.y, 1.32 - stirred.y, lace + 0.12) * step(0.02, stirred.y);
+          float froth = smoothstep(0.94 - stirred.y - px * 0.05, 1.38 - stirred.y + px * 0.05, lace + 0.12) * step(0.02, stirred.y);
           sea = mix(sea, vec3(0.10, 0.30, 0.31), clamp(stirred.y, 0.0, 1.0) * 0.55);
           sea = mix(sea, vec3(0.80, 0.87, 0.87), froth * 0.85);
           diffuseColor.rgb = sea;`,
@@ -277,8 +332,14 @@ export class Ocean {
   }
 
   height(x: number, z: number): number {
+    let [bx, bz] = [x, z];
+    for (const [kx, kz, a, b] of BENDS) {
+      const k = Math.sin(x * kx + z * kz);
+      bx += a * k;
+      bz += b * k;
+    }
     let y = 0;
-    for (const w of this.uniforms.uWaves.value) y += w.z * swell(x * w.x + z * w.y - w.w);
+    for (const w of this.uniforms.uWaves.value) y += w.z * swell(bx * w.x + bz * w.y - w.w);
     return y;
   }
 }
