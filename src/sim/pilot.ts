@@ -1,5 +1,5 @@
 import { DEG, bearing, clamp, forward, starboard, wrap } from './math';
-import { inIrons, noGo, sailShip, speedTau, steamPower, turnAuthority, windAngle, type Ship, type Side, type Wind } from './ship';
+import { inIrons, noGo, sailShip, steamPower, stoppingTau, targetSpeed, turnAuthority, windAngle, type Ship, type Side, type Wind } from './ship';
 import { TUNING } from './config';
 
 export interface Point {
@@ -28,8 +28,11 @@ export class Pilot {
   /** The heading to finish on and then hold. Without one she stops at the last mark. */
   heading: number | null = null;
   /** What the crew are about, for the display. */
-  doing: 'sailing' | 'beating' | 'tacking' | 'wearing' | 'stopping' | 'holding' | 'arrived' = 'sailing';
-  /** The heading ordered is too near the wind, so she's as close to it as she'll lie. */
+  doing: 'sailing' | 'beating' | 'tacking' | 'wearing' | 'stopping' | 'holding' | 'lying' | 'arrived' = 'sailing';
+  /** The side to show `foe`: hove to at the last mark, or under way if there is none. Overrules `heading`. */
+  engage: Side | 0 = 0;
+  foe: Ship | null = null;
+  /** The heading ordered is too near the wind, so she's as close to it as she'll lie. If engaging, her guns won't bear. */
   pinched = false;
 
   /** Which side the wind is over on this leg to windward, or 0 when she can lay the mark. */
@@ -42,6 +45,13 @@ export class Pilot {
   private runUp = 0;
   private judgeIn = 0;
   private dodge = 0;
+  /** Making just enough way to turn, while hove to. */
+  private creeping = false;
+  /** Distance to keep when engaging under way: what it was when the order was given. */
+  private range = 0;
+  /** Coming round to start the run in to the mark: which way, and how long a run she needs. */
+  private swing: { side: Side; run: number; since: number } | null = null;
+  private linedUp = false;
   private lookIn = 0;
 
   constructor(marks: Point[], heading: number | null) {
@@ -50,7 +60,7 @@ export class Pilot {
   }
 
   copy(): Pilot {
-    return Object.assign(new Pilot(this.marks, this.heading), { leg: this.leg, legFrom: this.legFrom, round: this.round, sailBefore: this.sailBefore, runUp: this.runUp });
+    return Object.assign(new Pilot(this.marks, this.heading), { leg: this.leg, legFrom: this.legFrom, round: this.round, sailBefore: this.sailBefore, runUp: this.runUp, doing: this.doing, engage: this.engage, foe: this.foe, creeping: this.creeping, range: this.range, swing: this.swing && { ...this.swing }, linedUp: this.linedUp });
   }
 
   step(s: Ship, wind: Wind, others: readonly Ship[], dt: number) {
@@ -59,6 +69,8 @@ export class Pilot {
       return;
     }
     const radius = Math.max(15, Math.abs(s.speed) / Math.max(0.005, turnAuthority(s, s.speed)));
+    s.cmd.astern = false;
+    if (this.doing === 'lying') return this.lie(s, wind, dt);
     this.passMarks(s, radius);
     const mark = this.marks[0];
     let want: number;
@@ -68,26 +80,41 @@ export class Pilot {
     if (!mark) {
       want = this.heading ?? s.heading;
       this.doing = 'holding';
-      const off = windAngle(want, wind);
-      if (!steams(s) && Math.abs(off) < noGo(s.spec) + 4 * DEG) {
-        // Keep to the side she's already on, unless the order is clearly for the other.
-        const side = Math.abs(off) > 12 * DEG ? Math.sign(off) : Math.sign(windAngle(s.heading, wind)) || 1;
-        want = wrap(wind.from - side * (noGo(s.spec) + FULL));
-        this.pinched = true;
+      if (this.engage && this.foe) {
+        // Edge in or out a little to keep the distance, but never so far that the guns come off her.
+        const d = Math.hypot(this.foe.x - s.x, this.foe.z - s.z);
+        this.range ||= d;
+        want = wrap(this.facing(s) + this.engage * clamp((d - this.range) / this.range, -1, 1) * 22 * DEG);
       }
+      want = this.lay(s, wind, want);
     } else {
       const last = this.marks.length === 1;
-      const at = last && this.heading !== null ? this.approach(s, mark, this.heading, radius) : mark;
+      const final = this.engage && this.foe ? this.lay(s, wind, this.facing(mark)) : this.heading;
+      let at = last && final !== null ? this.approach(s, mark, final, radius) : mark;
       run = Math.hypot(mark.x - s.x, mark.z - s.z);
       want = bearing(at.x - s.x, at.z - s.z);
       this.doing = 'sailing';
+      if (last && this.engage && this.foe && run < s.spec.length * 1.5 && Math.abs(s.speed) < 2) {
+        // Already there: she only has to turn.
+        this.doing = 'lying';
+        return;
+      }
+      const swinging = last && this.engage && this.foe && !this.linedUp && this.comeRound(s, wind, mark, final!, dt);
+      if (swinging) ({ at, want } = swinging);
       if (!steams(s)) want = this.beat(s, wind, want, at);
-      if (last && this.heading === null && this.stop(s, run)) return;
+      if (last && !swinging && (this.engage || this.heading === null)) {
+        if (this.stop(s, run)) return;
+        // Nearly there with the way coming off her: round up to show the side asked for.
+        if (this.engage && this.sailBefore !== null && run < Math.max(35, s.spec.length * 0.8)) {
+          this.doing = 'lying';
+          return;
+        }
+      }
       // A mark inside her turning circle can't be reached by turning harder. Stand on for room.
       const side = Math.sign(wrap(want - s.heading)) || 1;
       const stb = starboard(s.heading);
       const inside = Math.hypot(s.x + stb.x * side * radius - at.x, s.z + stb.z * side * radius - at.z) < radius * 0.92;
-      if (this.leg === 0 && inside && run < radius * 2.2) want = s.heading;
+      if (!swinging && this.leg === 0 && inside && run < radius * 2.2) want = s.heading;
     }
 
     this.lookIn -= dt;
@@ -98,9 +125,93 @@ export class Pilot {
     this.steer(s, wind, wrap(want + this.dodge), dt);
   }
 
+  /**
+   * Sails round a circle that leaves her on the final heading with just enough room to
+   * lose her way by the mark. Null once she's round, or if she was never off the line.
+   */
+  private comeRound(s: Ship, wind: Wind, mark: Point, final: number, dt: number): { at: Point; want: number } | null {
+    const f = forward(final);
+    const o = starboard(final);
+    const toMark = Math.abs(wrap(bearing(mark.x - s.x, mark.z - s.z) - final));
+    const radius = Math.max(25, (s.spec.maxSpeed * 0.62) / Math.max(0.005, turnAuthority(s, s.spec.maxSpeed))) * 1.2;
+    const circle = (side: Side, run: number) => {
+      const [x, z] = [mark.x - f.x * run + o.x * side * radius, mark.z - f.z * run + o.z * side * radius];
+      const d = Math.max(1, Math.hypot(x - s.x, z - s.z));
+      const to = bearing(x - s.x, z - s.z);
+      // Outside it, make for the edge; inside, ease out to it.
+      const want = d > radius ? to - side * Math.asin(radius / d) : to + Math.PI + side * (Math.PI / 2 - clamp((radius - d) / radius, 0, 1));
+      return { x, z, d, want: wrap(want) };
+    };
+    if (!this.swing) {
+      const slow = stoppingTau(s, true) > 30;
+      const steady = Math.abs(targetSpeed({ ...s, engine: Math.min(s.engine, 0.5) || 0.5 }, final, slow ? 0.4 : 0.72, wind));
+      // She's still shedding speed when she comes out of the turn.
+      const way = slow ? Math.max(steady, Math.abs(s.speed) * 0.75) : Math.min(Math.abs(s.speed), steady) || 4;
+      const run = way * stoppingTau(s, true) * 0.95 + s.spec.length * 0.5;
+      if (toMark < 50 * DEG && Math.hypot(mark.x - s.x, mark.z - s.z) > run * 0.8) {
+        this.linedUp = true;
+        return null;
+      }
+      const cost = (side: Side) => {
+        const c = circle(side, run);
+        const arc = (wrap(final - c.want) * side + Math.PI * 2) % (Math.PI * 2);
+        const windward = (wrap(wind.from - c.want) * side + Math.PI * 2) % (Math.PI * 2);
+        return c.d + arc * radius + (!steams(s) && windward < arc ? 1500 : 0);
+      };
+      this.swing = { side: cost(1) <= cost(-1) ? 1 : -1, run, since: 0 };
+      // A heavy ship carries her way for half a mile, so she comes in slowly.
+      if (slow && s.cmd.sail > 1) s.cmd.sail = 1;
+    }
+    this.swing.since += dt;
+    const c = circle(this.swing.side, this.swing.run);
+    if ((Math.abs(wrap(final - s.heading)) < 25 * DEG && toMark < 50 * DEG) || this.swing.since > 600) {
+      this.linedUp = true;
+      return null;
+    }
+    return { at: { x: mark.x - f.x * this.swing.run, z: mark.z - f.z * this.swing.run }, want: c.want };
+  }
+
+  /** The heading that puts her engaged side square to the enemy, from a given spot. */
+  facing(from: Point): number {
+    return this.foe ? wrap(bearing(this.foe.x - from.x, this.foe.z - from.z) - (this.engage * Math.PI) / 2) : 0;
+  }
+
+  /** The nearest heading to this one that she can sail. */
+  private lay(s: Ship, wind: Wind, want: number): number {
+    const off = windAngle(want, wind);
+    if (steams(s) || Math.abs(off) >= noGo(s.spec) + 4 * DEG) {
+      this.pinched = false;
+      return want;
+    }
+    // Keep to the side she's already on, unless the order is clearly for the other.
+    const side = Math.abs(off) > 12 * DEG ? Math.sign(off) : Math.sign(windAngle(s.heading, wind)) || 1;
+    const near = wrap(wind.from - side * (noGo(s.spec) + FULL));
+    this.pinched = !this.engage || Math.abs(wrap(near - want)) > TUNING.gunnery.traverse * 0.95;
+    return near;
+  }
+
+  /** Hove to with her side to the enemy, making a little way only when she has to turn to keep it there. */
+  private lie(s: Ship, wind: Wind, dt: number) {
+    const fight = this.engage && this.foe;
+    const want = fight ? this.lay(s, wind, this.facing(s)) : s.heading;
+    const off = Math.abs(wrap(want - s.heading));
+    if (off > 20 * DEG) this.creeping = true;
+    else if (off < 7 * DEG) this.creeping = false;
+    // Only a nudge: a big ship given her head would be half a mile off before she'd stopped again.
+    s.cmd.sail = this.creeping && (!steams(s) || s.speed < 2) ? 1 : 0;
+    s.cmd.astern = !this.creeping;
+    this.steer(s, wind, want, dt);
+    this.doing = 'lying';
+  }
+
+  /** True once she's hove to and as near square to the enemy as she'll get. */
+  get settled() {
+    return this.doing === 'lying' && !this.creeping;
+  }
+
   /** Strikes off marks as she comes up to them. */
   private passMarks(s: Ship, radius: number) {
-    while (this.marks.length > 1 || (this.marks.length && this.heading !== null)) {
+    while (this.marks.length > 1 || (this.marks.length && this.heading !== null && !this.engage)) {
       const m = this.marks[0];
       const d = Math.hypot(m.x - s.x, m.z - s.z);
       const f = forward(s.heading);
@@ -148,7 +259,7 @@ export class Pilot {
   private stop(s: Ship, run: number): boolean {
     const level = s.masts.length ? s.sail / TUNING.sailing.sailRate : 0;
     const spindown = Math.max(level, s.engine / TUNING.steam.response);
-    const need = Math.abs(s.speed) * (speedTau(s, s.speed, 0) + spindown * 0.5);
+    const need = Math.abs(s.speed) * (stoppingTau(s, true) + spindown * 0.5);
     const near = Math.max(25, s.spec.length * 0.6);
     if (this.sailBefore === null) {
       if (run > need + near * 0.5) return false;
@@ -157,6 +268,7 @@ export class Pilot {
       // You want her to keep going, so she carries on past it as she's heading.
       this.sailBefore = null;
       this.marks = [];
+      this.engage = 0;
       this.heading = s.heading;
       return false;
     } else if (run > need * 1.25 + near) {
@@ -166,9 +278,10 @@ export class Pilot {
       return false;
     }
     s.cmd.sail = 0;
+    s.cmd.astern = true;
     this.doing = 'stopping';
     if (Math.abs(s.speed) > 0.7) return false;
-    this.doing = 'arrived';
+    this.doing = this.engage ? 'lying' : 'arrived';
     s.cmd.helm = 0;
     return true;
   }
@@ -270,7 +383,7 @@ export function forecast(s: Ship, pilot: Pilot, wind: Wind): { track: Point[]; s
     p.step(r, wind, [], dt);
     sailShip(r, wind, dt);
     if (i % 8 === 0) track.push({ x: r.x, z: r.z });
-    if (p.doing === 'arrived') return { track, seconds: t };
+    if (p.doing === 'arrived' || p.doing === 'lying') return { track, seconds: t };
     if (!p.marks.length) {
       over ??= t;
       // A little of the heading she'll hold afterwards.

@@ -4,7 +4,7 @@ import { FLEET, MAX_ENEMIES, createBattle, entry, fleetOf, outcome, type Battle,
 import { TUNING, type AmmoId } from './sim/config';
 import { leadOn, masked, sideOf, solve, torpedoLead, tubesBear, tubesReady } from './sim/gunnery';
 import { bearing, clamp, forward, wrap } from './sim/math';
-import { loadedFrac, longArm, maxRange, portsShut, pressure, swamping, type Ship } from './sim/ship';
+import { loadedFrac, longArm, maxRange, portsShut, pressure, swamping, type Ship, type Side } from './sim/ship';
 import { ERAS, SPECS, broadsideWeight, gunCount, type SpecId } from './sim/specs';
 import type { WorldEvent } from './sim/world';
 import { Sound } from './view/audio';
@@ -219,6 +219,7 @@ function showMenu() {
 function startBattle() {
   battle = createBattle(own, foes, newSeed(), (w, s, dt) => pilot?.step(s, w.wind, w.ships, dt));
   pilot = plotting = plotted = null;
+  $('#arrive').hidden = true;
   target = battle.enemies[0];
   shutWarned = false;
   dazed = false;
@@ -259,13 +260,15 @@ function beginCourse(x: number, y: number, add: boolean) {
   else if (view === 'deck') setCourse([], scene.sight.yaw);
 }
 
-function setCourse(marks: Point[], heading: number | null) {
+function setCourse(marks: Point[], heading: number | null, engage: Side | 0 = 0) {
   const { player } = battle;
   if (mode !== 'battle' || paused || player.status !== 'fighting') return;
   pilot = new Pilot(marks.slice(0, 12), heading);
+  pilot.engage = engage;
+  hoveTo = false;
   if (player.cmd.sail === 0) player.cmd.sail = 2;
   plotAt = -99;
-  hud.say(!marks.length ? `Steering ${named(heading!)}.` : heading !== null ? `Making for the mark, then ${named(heading)}.` : marks.length > 1 ? `Making for ${marks.length} marks in turn.` : 'Making for the mark.');
+  if (!engage) hud.say(!marks.length ? `Steering ${named(heading!)}.` : heading !== null ? `Making for the mark, then ${named(heading)}.` : marks.length > 1 ? `Making for ${marks.length} marks in turn.` : 'Making for the mark.');
 }
 
 function endCourse(x: number, y: number) {
@@ -274,8 +277,21 @@ function endCourse(x: number, y: number) {
   const { at, add } = plotting;
   const heading = dragged();
   plotting = null;
-  setCourse(add && pilot ? [...pilot.marks, at] : [at], heading);
+  setCourse(add && pilot ? [...pilot.marks, at] : [at], heading, add && pilot && heading === null ? pilot.engage : 0);
 }
+
+const sideName = (s: number) => (s > 0 ? 'starboard' : 'port');
+
+/** Which side to show the enemy: on reaching the last mark, or from now on if there isn't one. */
+function engage(side: Side) {
+  const { player } = battle;
+  if (mode !== 'battle' || paused || player.status !== 'fighting') return;
+  if (!fightingEnemies().length) return hud.say('There’s nobody left to engage.');
+  const marks = pilot?.marks ?? [];
+  setCourse(marks, null, side);
+  hud.say(marks.length ? `We’ll engage to ${sideName(side)} from the mark.` : `Engaging to ${sideName(side)}.`);
+}
+let hoveTo = false;
 
 /** Keeps the chart and the crew's report up to date. */
 function showCourse() {
@@ -285,21 +301,39 @@ function showCourse() {
     pilot = null;
     hud.say('We’re at the mark. Sail in and lying to.');
   }
+  if (pilot?.engage) {
+    // Whoever the guns are laid on, or failing that the ship you're looking at, until she's beaten.
+    const up = (s?: Ship | null) => (s?.status === 'fighting' ? s : null);
+    pilot.foe = up(laid?.on) ?? up(pilot.foe) ?? up(target) ?? nearestTo(player, fightingEnemies());
+    if (pilot.settled && !hoveTo) {
+      hoveTo = true;
+      hud.say(pilot.pinched ? 'Hove to, but the wind won’t let her bear.' : `Hove to, ${sideName(pilot.engage)} side to her.`);
+    }
+  }
+  $('#arrive').hidden = !pilot || (!pilot.marks.length && !pilot.engage);
+  const plain = $('#arrive [data-side="0"]');
+  const word = pilot?.marks.length ? 'Just stop' : 'Cancel';
+  if (plain.textContent !== word) plain.textContent = word;
+  for (const b of document.querySelectorAll<HTMLElement>('#arrive button')) b.setAttribute('aria-pressed', String(!!pilot && pilot.engage === Number(b.dataset.side) && (pilot.engage !== 0 || pilot.heading === null)));
   if (pilot && Math.abs(world.time - plotAt) > 1.5) {
     plotAt = world.time;
     plotted = pilot.marks.length ? forecast(player, pilot, world.wind) : null;
   }
   const shown = plotting
     ? { track: !plotting.add ? [player, plotting.at] : [], marks: [...(plotting.add ? pilot!.marks : []), plotting.at], heading: dragged() }
-    : pilot && { track: plotted?.track ?? [], marks: pilot.marks, heading: pilot.heading };
+    : pilot && { track: plotted?.track ?? [], marks: pilot.marks, heading: pilot.engage && pilot.foe && pilot.marks.length ? pilot.facing(pilot.marks[pilot.marks.length - 1]) : pilot.heading, side: pilot.engage };
   scene.course.set(shown);
   hud.course = null;
-  if (!pilot) return;
+  if (!pilot) {
+    player.cmd.astern = false;
+    return;
+  }
   const s = plotted?.seconds;
   const eta = s == null ? '' : `, ${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
   const { doing } = pilot;
   hud.course =
     doing === 'tacking' ? 'Going about' : doing === 'wearing' ? 'Wearing round' : doing === 'stopping' ? 'Stopping at the mark'
+    : pilot.engage && (doing === 'holding' || doing === 'lying') ? (pilot.pinched ? 'Wind won’t let her bear' : `${pilot.engage > 0 ? 'Starboard' : 'Port'} side to her`)
     : doing === 'holding' ? (pilot.pinched ? 'As near the wind as she’ll lie' : `Steering ${named(pilot.heading ?? player.heading)}`)
     : `${doing === 'beating' ? 'Beating up' : 'To the mark'}${eta}`;
 }
@@ -430,6 +464,13 @@ const press = (b: HTMLElement, act: () => void) =>
   });
 for (const b of document.querySelectorAll<HTMLElement>('#views button')) press(b, () => (b.dataset.view === 'glass' ? toggleGlass() : goTo(b.dataset.view as View)));
 for (const b of document.querySelectorAll<HTMLElement>('#panels [data-panel]')) press(b, () => togglePanel(b.dataset.panel as Panel));
+for (const b of document.querySelectorAll<HTMLElement>('#arrive button'))
+  press(b, () => {
+    const side = Number(b.dataset.side) as Side | 0;
+    if (side) engage(side);
+    else if (pilot?.marks.length) setCourse(pilot.marks, null);
+    else pilot = null;
+  });
 press($('#walk'), toggleWalk);
 press($('#help'), () => {
   setPaused(true);
@@ -466,9 +507,16 @@ addEventListener('keydown', (e) => {
   const pick = /^Digit([1-9])$/.exec(e.code);
   const ammo = pick && battle.player.spec.ammo[+pick[1] - 1];
   if (ammo) setAmmo(ammo);
+  // Hove to, the crew handle the sail. Touching it means you want to be off.
+  if (pilot?.doing === 'lying' && ((helm && ['KeyW', 'KeyS'].includes(e.code)) || ['ArrowUp', 'ArrowDown'].includes(e.code))) {
+    pilot = null;
+    hud.say('You have the helm.');
+  }
   if (e.code === 'KeyZ') toggleGlass();
   if (e.code === 'KeyQ') nextTarget();
   if (e.code === 'KeyE') layGuns(mouse.x, mouse.y);
+  if (e.code === 'Comma') engage(-1);
+  if (e.code === 'Period') engage(1);
   if (e.code === 'KeyN') {
     beginCourse(mouse.x, mouse.y, e.shiftKey);
     endCourse(mouse.x, mouse.y);

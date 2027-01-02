@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEG, Rng, wrap } from '../src/sim/math';
+import { DEG, Rng, bearing, wrap } from '../src/sim/math';
 import { Pilot, forecast, type Point } from '../src/sim/pilot';
 import { createShip, type Ship } from '../src/sim/ship';
 import { SPECS, type SpecId } from '../src/sim/specs';
@@ -89,5 +89,67 @@ describe('sending her to a mark', () => {
     expect(f.seconds).not.toBeNull();
     const end = f.track[f.track.length - 1];
     expect(Math.hypot(end.x, end.z + 900)).toBeLessThan(110);
+  });
+
+  const fight = (id: SpecId, side: 1 | -1, mark: Point | null, foeAt: Point, seconds: number) => {
+    const world = new World(3);
+    world.setWind({ from: 0, strength: 1 });
+    const s = createShip(1, 0, 'Test', SPECS[id], { x: 0, z: 0, heading: 90 * DEG }, new Rng(1));
+    const foe = createShip(2, 1, 'Foe', SPECS.frigate, { ...foeAt, heading: 0 }, new Rng(2));
+    s.cmd.sail = 2;
+    const pilot = new Pilot(mark ? [mark] : [], null);
+    pilot.engage = side;
+    pilot.foe = foe;
+    world.add(s, (w, me, dt) => pilot.step(me, w.wind, [], dt));
+    const abeam = () => wrap(bearing(foe.x - s.x, foe.z - s.z) - s.heading - (side * Math.PI) / 2) / DEG;
+    // Hove to, she drifts to leeward, so note where she was when she first had it right.
+    let first: { x: number; z: number; t: number } | null = null;
+    while (world.time < seconds) {
+      world.step();
+      if (pilot.settled && Math.abs(abeam()) < 10 && Math.abs(s.speed) < 2) first ??= { x: s.x, z: s.z, t: world.time };
+    }
+    return { s, foe, pilot, abeam, world, first };
+  };
+
+  for (const id of FLEET)
+    for (const side of [1, -1] as const)
+      it(`${id} heaves to at the mark with her ${side > 0 ? 'starboard' : 'port'} side to the enemy`, () => {
+        // The enemy lies north or south of the mark, so that the heading asked for is across the wind.
+        for (const z of [-300, 300]) {
+          const mark = at(110, 900);
+          const r = fight(id, side, mark, { x: mark.x, z: mark.z + z }, 700);
+          if (import.meta.env.VERBOSE) console.log('E', id, side, z, Math.round(r.abeam()), r.s.speed.toFixed(1), Math.round(Math.hypot(r.s.x - mark.x, r.s.z - mark.z)), Math.round(r.first?.t ?? -1), 'first', r.first && Math.round(Math.hypot(r.first.x - mark.x, r.first.z - mark.z)));
+          expect(r.pilot.settled).toBe(true);
+          expect(Math.abs(r.abeam())).toBeLessThan(25);
+          expect(Math.abs(r.s.speed)).toBeLessThan(2);
+          expect(Math.hypot(r.first!.x - mark.x, r.first!.z - mark.z)).toBeLessThan(60 + r.s.spec.length);
+        }
+      });
+
+  it('turns to follow an enemy who moves round her', () => {
+    const mark = at(110, 600);
+    const r = fight('frigate', 1, mark, { x: mark.x, z: mark.z + 200 }, 400);
+    r.foe.x = mark.x - 200;
+    r.foe.z = mark.z + 60;
+    for (let i = 0; i < 60 * 200; i++) r.world.step();
+    expect(Math.abs(r.abeam())).toBeLessThan(32);
+  });
+
+  it('keeps her side to the enemy and her distance under way, with no mark set', () => {
+    for (const side of [1, -1] as const) {
+      const r = fight('susquehanna', side, null, at(180, 300), 300);
+      if (import.meta.env.VERBOSE) console.log('O', side, Math.round(r.abeam()), Math.round(Math.hypot(r.foe.x - r.s.x, r.foe.z - r.s.z)));
+      expect(Math.abs(r.abeam())).toBeLessThan(30);
+      const d = Math.hypot(r.foe.x - r.s.x, r.foe.z - r.s.z);
+      expect(d).toBeGreaterThan(200);
+      expect(d).toBeLessThan(430);
+      expect(r.s.speed).toBeGreaterThan(2);
+    }
+  });
+
+  it('says so when the wind stops her guns bearing', () => {
+    const mark = at(110, 500);
+    const r = fight('frigate', 1, mark, { x: mark.x + 300, z: mark.z }, 400);
+    expect(r.pilot.pinched).toBe(true);
   });
 });

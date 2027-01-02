@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { TUNING } from '../sim/config';
 import type { Point } from '../sim/pilot';
 
 const DOTS = 700;
@@ -12,6 +13,8 @@ export class CourseOverlay {
   private dots = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 10).rotateX(-Math.PI / 2), flat(0.75), DOTS);
   private rings = Array.from({ length: 12 }, () => new THREE.Mesh(new THREE.RingGeometry(0.72, 1, 28).rotateX(-Math.PI / 2), flat(0.95)));
   private arrow: THREE.Mesh;
+  /** The field of fire on the side to be engaged. */
+  private fan: THREE.Mesh;
   private track: Point[] = [];
   private marks: Point[] = [];
 
@@ -21,19 +24,25 @@ export class CourseOverlay {
     // Drawn pointing north, which is -z.
     this.arrow = new THREE.Mesh(new THREE.ShapeGeometry(s).rotateX(-Math.PI / 2), flat(0.95));
     this.dots.frustumCulled = false;
-    this.group.add(this.dots, ...this.rings, this.arrow);
+    // Centred on east: her starboard side when the arrow points north.
+    this.fan = new THREE.Mesh(new THREE.RingGeometry(1.5, 6, 24, 1, -TUNING.gunnery.traverse, TUNING.gunnery.traverse * 2).rotateX(-Math.PI / 2), flat(0.3));
+    (this.fan.material as THREE.MeshBasicMaterial).color.set(0xe3a53c);
+    this.group.add(this.fan, this.dots, ...this.rings, this.arrow);
     this.group.position.y = 1;
     for (const o of this.group.children) o.renderOrder = 3;
     this.set(null);
   }
 
-  set(c: { track: Point[]; marks: Point[]; heading: number | null } | null) {
+  set(c: { track: Point[]; marks: Point[]; heading: number | null; side?: number } | null) {
     this.track = c?.track ?? [];
     this.marks = c?.marks ?? [];
     this.group.visible = !!c && this.marks.length > 0;
     const end = this.marks[this.marks.length - 1];
     this.arrow.visible = !!end && c!.heading !== null;
+    this.fan.visible = this.arrow.visible && !!c!.side;
     if (!this.arrow.visible) return;
+    this.fan.position.set(end.x, 0, end.z);
+    this.fan.rotation.y = -c!.heading! + (c!.side === -1 ? Math.PI : 0);
     this.arrow.position.set(end.x, 0, end.z);
     this.arrow.rotation.y = -c!.heading!;
   }
@@ -49,6 +58,7 @@ export class CourseOverlay {
       r.scale.setScalar(size);
     });
     this.arrow.scale.setScalar(size);
+    this.fan.scale.setScalar(size);
     let start = 0;
     let least = Infinity;
     // She's near the start of a track redrawn every second, even if it crosses itself later on.

@@ -59,6 +59,9 @@
         <section id="ammo" aria-label="Shot"></section>
       </div>
 
+      <div id="arrive" class="desk" role="group" aria-label="At the mark" hidden>
+        <button data-side="-1" title="Show the enemy your port side (, key)"><kbd>,</kbd> Engage to port</button><button data-side="0" >Just stop</button><button data-side="1" title="Show the enemy your starboard side (. key)">Engage to starboard <kbd>.</kbd></button>
+      </div>
       <div id="helm" class="touch">
         <button id="port" aria-label="Turn to port"><svg viewBox="0 0 24 24"><path d="M16 4 7 12l9 8z" /></svg></button>
         <button id="starboard" aria-label="Turn to starboard"><svg viewBox="0 0 24 24"><path d="m8 4 9 8-9 8z" /></svg></button>
@@ -99,6 +102,7 @@
       <dl class="desk">
         <div><dt>Right-click or <kbd>N</kbd></dt><dd>Overhead: send her to that spot, where she stops. On deck: steer the way you’re looking</dd></div>
         <div><dt>Right-drag</dt><dd>Send her to that spot, then hold the heading you drag out</dd></div>
+        <div><dt><kbd>,</kbd> <kbd>.</kbd></dt><dd>Engage to port, or to starboard: she stops at the mark with that side to the enemy. With no mark set, she sails on and keeps it towards them</dd></div>
         <div><dt><kbd>Shift</kbd> right-click</dt><dd>Add another mark to the course</dd></div>
         <div><dt><kbd>A</kbd> <kbd>D</kbd></dt><dd>Take the helm yourself: port, starboard. This drops any course you’ve set</dd></div>
         <div><dt><kbd>W</kbd> <kbd>S</kbd></dt><dd>More or less sail, or engine power</dd></div>

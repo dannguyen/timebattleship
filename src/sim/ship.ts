@@ -47,6 +47,8 @@ export interface Command {
   hold?: boolean;
   /** No order given yet, so turrets stay fore and aft. */
   stow?: boolean;
+  /** Steamers, with the sail order at nothing: engines astern to take the way off her. */
+  astern?: boolean;
   /** Fire a salvo of torpedoes at this point. */
   torpedo?: { x: number; z: number } | null;
 }
@@ -263,7 +265,11 @@ export function turnAuthority(s: Ship, speed: number): number {
 export const speedTau = (s: Ship, speed: number, target: number) =>
   target > speed
     ? TUNING.sailing.accelTau * Math.pow(s.spec.length / 48, 0.6)
-    : TUNING.sailing.decelTau * Math.pow(clamp(s.spec.length / 48, 1, 2), 2);
+    : stoppingTau(s, !!s.cmd.astern && s.cmd.sail === 0);
+
+/** How slowly she loses her way, coasting or with her engines astern. */
+export const stoppingTau = (s: Ship, astern: boolean) =>
+  (TUNING.sailing.decelTau * Math.pow(clamp(s.spec.length / 48, 1, 2), 2)) / (astern && s.spec.steam && steamPower(s) > 0.3 ? TUNING.steam.astern : 1);
 
 export const inIrons = (s: Ship, wind: Wind) =>
   !underSteam(s) &&

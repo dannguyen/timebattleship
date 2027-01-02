@@ -75,6 +75,8 @@ export const TUNING = {
 
   /** Under steam the sail orders become engine orders; canvas is only set on the last. */
   steam: {
+    /** How many times faster she stops with her engines astern than coasting. */
+    astern: 2.5,
     /** A ship without masts has the whole range for her engine. */
     mastless: { engine: [0, 0.4, 0.7, 1] as const, levelNames: ['Engine stopped', 'Slow ahead', 'Half ahead', 'Full steam'] as const },
     engine: [0, 0.5, 1, 1] as const,
