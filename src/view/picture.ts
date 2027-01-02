@@ -36,7 +36,10 @@ class Pass {
 const soft = () => new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false });
 
 export class Picture {
-  private light = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 });
+  private light = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4, depthTexture: new THREE.DepthTexture(4, 4) });
+  /** How much of the sky's light reaches each point, at half size: corners and crevices get less. */
+  private nooks = new THREE.WebGLRenderTarget(4, 4, { depthBuffer: false });
+  private shade: Pass;
   private small = Array.from({ length: LEVELS }, soft);
   private wide = Array.from({ length: LEVELS - 1 }, soft);
   private source = { value: null as THREE.Texture | null };
@@ -49,17 +52,20 @@ export class Picture {
     const { source, texel } = this;
     this.shrink = new Pass(renderer, SHRINK, { source, texel, first: { value: 0 } });
     this.grow = new Pass(renderer, GROW, { source, texel, here: { value: null } });
-    this.finish = new Pass(renderer, FINISH, { source: { value: this.light.texture }, glow: { value: this.wide[0].texture } });
+    this.shade = new Pass(renderer, SHADE, { depth: { value: this.light.depthTexture }, texel, unproject: { value: new THREE.Matrix4() }, lens: { value: new THREE.Vector2() } });
+    this.finish = new Pass(renderer, FINISH, { source: { value: this.light.texture }, glow: { value: this.wide[0].texture }, nooks: { value: this.nooks.texture }, texel: { value: new THREE.Vector2() } });
   }
 
   resize(w: number, h: number) {
     this.light.setSize(w, h);
+    this.nooks.setSize(Math.max(1, w >> 1), Math.max(1, h >> 1));
+    this.finish.uniforms.texel.value.set(2 / w, 2 / h);
     const fit = (t: THREE.WebGLRenderTarget, i: number) => t.setSize(Math.max(1, w >> (i + 1)), Math.max(1, h >> (i + 1)));
     this.small.forEach(fit);
     this.wide.forEach(fit);
   }
 
-  draw(scene: THREE.Scene, camera: THREE.Camera) {
+  draw(scene: THREE.Scene, camera: THREE.PerspectiveCamera | THREE.OrthographicCamera) {
     const { renderer, small, wide } = this;
     renderer.setRenderTarget(this.light);
     renderer.render(scene, camera);
@@ -77,6 +83,10 @@ export class Picture {
       this.grow.uniforms.here.value = small[i].texture;
       this.grow.draw(wide[i]);
     }
+    this.texel.value.set(1 / this.nooks.width, 1 / this.nooks.height);
+    this.shade.uniforms.unproject.value.copy(camera.projectionMatrixInverse);
+    this.shade.uniforms.lens.value.set(camera.projectionMatrix.elements[0], camera.projectionMatrix.elements[5]);
+    this.shade.draw(this.nooks);
     this.finish.draw(null);
   }
 }
@@ -107,13 +117,66 @@ const GROW = /* glsl */ `
     gl_FragColor = vec4(mix(texture2D(here, at).rgb, s, 0.68), 1.0);
   }`;
 
+/** Ambient occlusion from the depth of the picture alone: how much nearby surface stands above each point. */
+const SHADE = /* glsl */ `
+  varying vec2 at;
+  uniform sampler2D depth;
+  uniform mat4 unproject;
+  uniform vec2 texel, lens;
+  const float REACH = 1.5;
+  vec3 where(vec2 uv) {
+    vec4 p = unproject * vec4(vec3(uv, texture2D(depth, uv).x) * 2.0 - 1.0, 1.0);
+    return p.xyz / p.w;
+  }
+  void main() {
+    float d = texture2D(depth, at).x;
+    gl_FragColor = vec4(1.0);
+    if (d >= 1.0) return;
+    vec3 p = where(at);
+    // The slope of the surface, from whichever neighbours lie on the same side of an edge.
+    vec3 l = p - where(at - vec2(texel.x, 0.0)), r = where(at + vec2(texel.x, 0.0)) - p;
+    vec3 b = p - where(at - vec2(0.0, texel.y)), t = where(at + vec2(0.0, texel.y)) - p;
+    vec3 n = normalize(cross(abs(l.z) < abs(r.z) ? l : r, abs(b.z) < abs(t.z) ? b : t));
+    // How big a metre and a half looks from here.
+    vec2 span = REACH * lens * 0.5 / max(0.5, -p.z);
+    float size = span.y / texel.y;
+    if (size < 1.5) return;
+    span *= min(1.0, 40.0 / size);
+    float turn = 6.2832 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    float hid = 0.0;
+    for (int i = 0; i < 10; i++) {
+      float a = turn + float(i) * 2.39996, k = sqrt((float(i) + 0.5) / 10.0);
+      vec3 v = where(at + vec2(cos(a), sin(a)) * k * span) - p;
+      float far = length(v);
+      hid += max(0.0, dot(n, v) / max(far, 0.001) - 0.18) * (1.0 - smoothstep(REACH * 0.7, REACH * 2.0, far));
+    }
+    gl_FragColor = vec4(vec3(1.0 - clamp(hid / 10.0 * 2.1, 0.0, 0.7) * smoothstep(1.5, 4.0, size)), 1.0);
+  }`;
+
 const FINISH = /* glsl */ `
   varying vec2 at;
-  uniform sampler2D source, glow;
+  uniform sampler2D source, glow, nooks;
+  uniform vec2 texel;
   void main() {
-    gl_FragColor = vec4(texture2D(source, at).rgb + texture2D(glow, at).rgb * 0.38, 1.0);
+    vec3 lit = texture2D(source, at).rgb;
+    // Smoothed over its grain. Fire and flashes light their own corners.
+    float open = (texture2D(nooks, at + texel * vec2(0.5, 0.5)).r + texture2D(nooks, at + texel * vec2(-0.5, 0.5)).r
+      + texture2D(nooks, at + texel * vec2(0.5, -0.5)).r + texture2D(nooks, at + texel * vec2(-0.5, -0.5)).r
+      + texture2D(nooks, at + texel * vec2(1.5, 0.0)).r + texture2D(nooks, at + texel * vec2(-1.5, 0.0)).r
+      + texture2D(nooks, at + texel * vec2(0.0, 1.5)).r + texture2D(nooks, at + texel * vec2(0.0, -1.5)).r) / 8.0;
+    lit *= mix(open, 1.0, smoothstep(1.2, 3.0, max(lit.r, max(lit.g, lit.b))));
+    gl_FragColor = vec4(lit + texture2D(glow, at).rgb * 0.38, 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
+    // The grade: a little more bite and colour, shadows a touch cool and lights a touch warm, and the corners drawn in.
+    vec3 c = gl_FragColor.rgb;
+    float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    c = mix(vec3(l), c, 1.1);
+    c = mix(c, c * c * (3.0 - 2.0 * c), 0.22);
+    c *= mix(vec3(0.97, 1.0, 1.04), vec3(1.035, 1.0, 0.96), smoothstep(0.1, 0.8, l));
+    vec2 out2 = (at - 0.5) * vec2(1.0, 0.82);
+    c *= 1.0 - 0.2 * smoothstep(0.4, 1.0, length(out2) * 1.25);
+    gl_FragColor.rgb = clamp(c, 0.0, 1.0);
     // Hides the steps between close shades in the sky. Jorge Jimenez's gradient noise.
     gl_FragColor.rgb += (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0;
   }`;

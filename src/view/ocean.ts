@@ -276,13 +276,14 @@ export class Ocean {
           float line = mix(3.2, 1.85, gust) - lift * 0.5 - log2(max(1.0, px / 0.4)) * 0.08;
           // A crest breaks along its length, which lies across the sea.
           vec2 crest = vec2(-uRun.y, uRun.x) * 2.4;
-          float broke = max(wA.w, max(swatch(uWaves2, P + crest, ${TA}).w, swatch(uWaves2, P - crest, ${TA}).w) - 0.2);
+          float broke = max(max(wA.w, max(swatch(uWaves2, P + crest, ${TA}).w, swatch(uWaves2, P - crest, ${TA}).w) - 0.15), max(swatch(uWaves2, P + crest * 2.3, ${TA}).w, swatch(uWaves2, P - crest * 2.3, ${TA}).w) - 0.45);
           float cover = max(smoothstep(line - 0.2, line + 1.7, broke), smoothstep(line + 0.2, line + 1.9, wL.w)) * 0.85;
           vec2 lp = P - uWindDir * uTime * 0.25 + (wA.yz + wL.yz) * 2.0;
           float web = texture2D(uLace, lp / 15.0).r * 0.3 + texture2D(uLace, lp / 15.0 + 0.47).g * 0.25 + texture2D(uLace, lp / 6.0 + 0.61).r * 0.25 + texture2D(uLace, lp / 2.7 + 0.31).g * 0.2;
           float cap = smoothstep(0.92 - cover, 1.22 - cover, web + 0.12) * smoothstep(0.0, 0.1, cover);
           // Too far off to see the bubbles, it's a soft smear torn by the wind.
-          float ragged = vnoise(TURN * P * 0.55) * 0.6 + vnoise(P * 1.3) * 0.4;
+          vec2 lie = vec2(dot(P, uRun), dot(P, vec2(-uRun.y, uRun.x)));
+          float ragged = vnoise(lie * vec2(0.8, 0.14)) * 0.6 + vnoise(lie * vec2(1.9, 0.4) + 7.0) * 0.4;
           cap = mix(cap, smoothstep(0.25, 1.0, cover * (0.55 + ragged)) * 0.85, smoothstep(0.12, 0.5, px));
           sea = mix(sea, vec3(0.09, 0.30, 0.30), cover * 0.45);
           sea = mix(sea, vec3(0.84, 0.90, 0.89), cap * mix(1.0, 0.6, smoothstep(0.5, 1.5, px)));

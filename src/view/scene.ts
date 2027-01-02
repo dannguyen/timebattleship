@@ -87,7 +87,7 @@ export class Scene {
   private sparks = new Sparks(4000);
   private sheets = new Sheets(SUN);
   private models = new Map<number, ShipModel>();
-  private smoke = new Particles({ capacity: 9000, ragged: 0.8, order: 5 });
+  private smoke = new Particles({ capacity: 16000, ragged: 0.8, order: 5 });
   private foam = new Particles({ capacity: 7000, ragged: 1.1, order: 1, flat: true });
   private spray = new Particles({ capacity: 5000, ragged: 0.5, order: 4, clear: true });
   private flash = new Particles({ capacity: 3000, ragged: 0.4, order: 6, additive: true });
@@ -196,7 +196,7 @@ export class Scene {
     this.view = 'map';
     this.walk = null;
     // A fleet action shares the same smoke budget.
-    this.puffs = clamp(13 - world.ships.length, world.ships.length > 25 ? 3 : 5, 11);
+    this.puffs = clamp(13 - world.ships.length, world.ships.length > 25 ? 6 : 8, 11);
     for (const ship of world.ships) {
       const m = new ShipModel(ship, LIVERIES[ship.spec.era][ship.team % 2]);
       this.models.set(ship.id, m);
