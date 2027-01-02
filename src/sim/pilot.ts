@@ -1,0 +1,281 @@
+import { DEG, bearing, clamp, forward, starboard, wrap } from './math';
+import { inIrons, noGo, sailShip, speedTau, steamPower, turnAuthority, windAngle, type Ship, type Side, type Wind } from './ship';
+import { TUNING } from './config';
+
+export interface Point {
+  x: number;
+  z: number;
+}
+
+/** How far off the edge of the no-go zone she is sailed when working to windward. The wind shifts about. */
+const FULL = 8 * DEG;
+/** Bearing away for speed before a tack: how far off the wind, and for how many seconds. */
+const REACH = 88 * DEG;
+const RUN_UP = 22;
+
+/** She can raise steam, even if the engine is stopped just now, so the wind needn't come into it. */
+const steams = (s: Ship) => steamPower(s) > 0.3;
+
+/**
+ * Takes her where she's told with nobody at the keys. It only issues helm and sail
+ * orders, so she handles exactly as she would for you: she beats to windward in legs,
+ * goes about if she has the way on for it and wears round if not, and keeps clear of
+ * other ships.
+ */
+export class Pilot {
+  /** Marks still to pass, in order. */
+  marks: Point[] = [];
+  /** The heading to finish on and then hold. Without one she stops at the last mark. */
+  heading: number | null = null;
+  /** What the crew are about, for the display. */
+  doing: 'sailing' | 'beating' | 'tacking' | 'wearing' | 'stopping' | 'holding' | 'arrived' = 'sailing';
+  /** The heading ordered is too near the wind, so she's as close to it as she'll lie. */
+  pinched = false;
+
+  /** Which side the wind is over on this leg to windward, or 0 when she can lay the mark. */
+  private leg: Side | 0 = 0;
+  private legFrom: Point = { x: 0, z: 0 };
+  /** Way round of a turn too big to change your mind about. */
+  private round: Side | 0 = 0;
+  private sailBefore: number | null = null;
+  /** Seconds spent bearing away for speed before a tack. */
+  private runUp = 0;
+  private judgeIn = 0;
+  private dodge = 0;
+  private lookIn = 0;
+
+  constructor(marks: Point[], heading: number | null) {
+    this.marks = marks.map((m) => ({ ...m }));
+    this.heading = heading;
+  }
+
+  copy(): Pilot {
+    return Object.assign(new Pilot(this.marks, this.heading), { leg: this.leg, legFrom: this.legFrom, round: this.round, sailBefore: this.sailBefore, runUp: this.runUp });
+  }
+
+  step(s: Ship, wind: Wind, others: readonly Ship[], dt: number) {
+    if (this.doing === 'arrived') {
+      s.cmd.helm = 0;
+      return;
+    }
+    const radius = Math.max(15, Math.abs(s.speed) / Math.max(0.005, turnAuthority(s, s.speed)));
+    this.passMarks(s, radius);
+    const mark = this.marks[0];
+    let want: number;
+    let run = Infinity;
+    this.pinched = false;
+
+    if (!mark) {
+      want = this.heading ?? s.heading;
+      this.doing = 'holding';
+      const off = windAngle(want, wind);
+      if (!steams(s) && Math.abs(off) < noGo(s.spec) + 4 * DEG) {
+        // Keep to the side she's already on, unless the order is clearly for the other.
+        const side = Math.abs(off) > 12 * DEG ? Math.sign(off) : Math.sign(windAngle(s.heading, wind)) || 1;
+        want = wrap(wind.from - side * (noGo(s.spec) + FULL));
+        this.pinched = true;
+      }
+    } else {
+      const last = this.marks.length === 1;
+      const at = last && this.heading !== null ? this.approach(s, mark, this.heading, radius) : mark;
+      run = Math.hypot(mark.x - s.x, mark.z - s.z);
+      want = bearing(at.x - s.x, at.z - s.z);
+      this.doing = 'sailing';
+      if (!steams(s)) want = this.beat(s, wind, want, at);
+      if (last && this.heading === null && this.stop(s, run)) return;
+      // A mark inside her turning circle can't be reached by turning harder. Stand on for room.
+      const side = Math.sign(wrap(want - s.heading)) || 1;
+      const stb = starboard(s.heading);
+      const inside = Math.hypot(s.x + stb.x * side * radius - at.x, s.z + stb.z * side * radius - at.z) < radius * 0.92;
+      if (this.leg === 0 && inside && run < radius * 2.2) want = s.heading;
+    }
+
+    this.lookIn -= dt;
+    if (this.lookIn <= 0) {
+      this.lookIn = 0.5;
+      this.dodge = this.clear(s, wind, others, want, run);
+    }
+    this.steer(s, wind, wrap(want + this.dodge), dt);
+  }
+
+  /** Strikes off marks as she comes up to them. */
+  private passMarks(s: Ship, radius: number) {
+    while (this.marks.length > 1 || (this.marks.length && this.heading !== null)) {
+      const m = this.marks[0];
+      const d = Math.hypot(m.x - s.x, m.z - s.z);
+      const f = forward(s.heading);
+      const past = (m.x - s.x) * f.x + (m.z - s.z) * f.z < 0;
+      if (d > Math.max(30, radius * 0.6) && !(past && d < radius * 1.4)) return;
+      this.marks.shift();
+      this.leg = this.round = 0;
+    }
+  }
+
+  /** Aims for the line that runs through the mark on the final heading, so she's settled on it by the time she's there. */
+  private approach(s: Ship, m: Point, heading: number, radius: number): Point {
+    const f = forward(heading);
+    const along = (m.x - s.x) * f.x + (m.z - s.z) * f.z;
+    const aside = Math.abs((m.x - s.x) * f.z - (m.z - s.z) * f.x);
+    const short = Math.max(0, along - Math.max(radius * 2, aside));
+    return { x: m.x - f.x * short, z: m.z - f.z * short };
+  }
+
+  /** Lays the mark if she can, and otherwise works up to it in legs. */
+  private beat(s: Ship, wind: Wind, to: number, at: Point): number {
+    const close = noGo(s.spec) + FULL;
+    const off = windAngle(to, wind);
+    // Going about loses ground to leeward, so stand on until she could lay a spot well to windward of the mark.
+    const spare = this.leg ? s.spec.length * 4 : 0;
+    const safe = windAngle(bearing(at.x + Math.sin(wind.from) * spare - s.x, at.z - Math.cos(wind.from) * spare - s.z), wind);
+    if (Math.abs(safe) >= close - 3 * DEG) {
+      this.leg = 0;
+      return to;
+    }
+    if (!this.leg) {
+      this.leg = (Math.sign(windAngle(s.heading, wind)) || 1) as Side;
+      this.legFrom = { x: s.x, z: s.z };
+      // It's slow work at the best of times. All sail, unless she's one that can't stand up to it.
+      if (s.cmd.sail === 2 && s.spec.tender <= 1) s.cmd.sail = 3;
+    } else if (Math.hypot(at.x - s.x, at.z - s.z) > 1500 && off * this.leg < -35 * DEG && Math.hypot(s.x - this.legFrom.x, s.z - this.legFrom.z) > 18 * s.spec.length) {
+      this.leg = -this.leg as Side;
+      this.legFrom = { x: s.x, z: s.z };
+    }
+    this.doing = 'beating';
+    return wrap(wind.from - this.leg * close);
+  }
+
+  /** Takes the way off her in time to stop at the mark. True once she has. */
+  private stop(s: Ship, run: number): boolean {
+    const level = s.masts.length ? s.sail / TUNING.sailing.sailRate : 0;
+    const spindown = Math.max(level, s.engine / TUNING.steam.response);
+    const need = Math.abs(s.speed) * (speedTau(s, s.speed, 0) + spindown * 0.5);
+    const near = Math.max(25, s.spec.length * 0.6);
+    if (this.sailBefore === null) {
+      if (run > need + near * 0.5) return false;
+      this.sailBefore = s.cmd.sail;
+    } else if (s.cmd.sail !== 0) {
+      // You want her to keep going, so she carries on past it as she's heading.
+      this.sailBefore = null;
+      this.marks = [];
+      this.heading = s.heading;
+      return false;
+    } else if (run > need * 1.25 + near) {
+      // Pulled up short.
+      s.cmd.sail = Math.max(1, Math.min(2, this.sailBefore));
+      this.sailBefore = null;
+      return false;
+    }
+    s.cmd.sail = 0;
+    this.doing = 'stopping';
+    if (Math.abs(s.speed) > 0.7) return false;
+    this.doing = 'arrived';
+    s.cmd.helm = 0;
+    return true;
+  }
+
+  /** How far to bear away from the course to keep clear of everyone else. */
+  private clear(s: Ship, wind: Wind, others: readonly Ship[], want: number, run: number): number {
+    const speed = Math.max(2, s.speed);
+    const ahead = Math.min(45, run / speed);
+    const near = others.filter((o) => o !== s && o.status !== 'sunk' && Math.hypot(o.x - s.x, o.z - s.z) < 250 + (speed + Math.abs(o.speed)) * ahead);
+    if (!near.length) return 0;
+    const room = (turn: number) => {
+      const f = forward(want + turn);
+      let least = 1;
+      for (const o of near) {
+        const g = forward(o.heading);
+        const [vx, vz] = [g.x * o.speed - f.x * speed, g.z * o.speed - f.z * speed];
+        const [dx, dz] = [o.x - s.x, o.z - s.z];
+        const t = clamp(-(dx * vx + dz * vz) / Math.max(0.01, vx * vx + vz * vz), Math.min(6, ahead), ahead);
+        least = Math.min(least, Math.hypot(dx + vx * t, dz + vz * t) / (20 + 0.5 * (s.spec.length + o.spec.length)));
+      }
+      return least;
+    };
+    const way = this.dodge < 0 ? -1 : 1;
+    let best = { turn: 0, room: -1 };
+    for (const turn of [0, 20, -20, 40, -40, 65, -65, 95, -95].map((d) => d * way * DEG)) {
+      if (!steams(s) && turn && Math.abs(windAngle(want + turn, wind)) < noGo(s.spec)) continue;
+      const r = room(turn);
+      if (r >= 1) return turn;
+      if (r > best.room + 0.05) best = { turn, room: r };
+    }
+    return best.turn;
+  }
+
+  private steer(s: Ship, wind: Wind, want: number, dt: number) {
+    if (!steams(s) && inIrons(s, wind)) {
+      // Let her fall off the way she leans and gather way again.
+      const lean = (windAngle(s.heading, wind) > 0 ? 1 : -1) as Side;
+      this.round = -lean as Side;
+      s.cmd.helm = -lean;
+      return;
+    }
+    const off = wrap(want - s.heading);
+    if (Math.abs(off) < 25 * DEG) this.round = 0;
+    else if (!this.round) {
+      const short = Math.sign(off) as Side;
+      const toWind = windAngle(s.heading, wind);
+      const through = !steams(s) && Math.sign(toWind) === short && Math.abs(toWind) < Math.abs(off);
+      if (!through) this.round = short;
+      else {
+        // Too slow to get through the wind? Bear away to gather speed first, if that would do it. Otherwise wear.
+        this.judgeIn -= dt;
+        if (this.judgeIn <= 0) {
+          this.judgeIn = 0.5;
+          if (goesAbout(s, wind, want, short)) this.round = short;
+          else if (this.runUp > RUN_UP * 1.5 || (!this.runUp && !goesAbout(s, wind, want, short, RUN_UP))) this.round = -short as Side;
+        }
+        if (!this.round) {
+          this.runUp += dt;
+          this.doing = 'tacking';
+          s.cmd.helm = clamp(wrap(wind.from - short * REACH - s.heading) * 2.6 - s.yawRate * 4, -1, 1);
+          return;
+        }
+      }
+      this.runUp = 0;
+    }
+    if (this.round && !steams(s)) {
+      const toWind = windAngle(s.heading, wind) * this.round;
+      const left = (off * this.round + Math.PI * 4) % (Math.PI * 2);
+      if (toWind > 0 && toWind < left) this.doing = 'tacking';
+      else if (((toWind + Math.PI * 3) % (Math.PI * 2)) < left) this.doing = 'wearing';
+    }
+    s.cmd.helm = this.round || clamp(off * 2.6 - s.yawRate * 4, -1, 1);
+  }
+}
+
+const rehearse = (s: Ship): Ship => ({ ...s, cmd: { ...s.cmd } });
+
+/** Tries the tack in the mind's eye first: has she the way on to get through the wind? */
+function goesAbout(s: Ship, wind: Wind, want: number, way: Side, runUp = 0): boolean {
+  const r = rehearse(s);
+  for (let t = -runUp; t < 60; t += 0.1) {
+    r.cmd.helm = t < 0 ? clamp(wrap(wind.from - way * REACH - r.heading) * 2.6 - r.yawRate * 4, -1, 1) : way;
+    sailShip(r, wind, 0.1);
+    if (inIrons(r, wind)) return false;
+    if (Math.abs(wrap(want - r.heading)) < 15 * DEG) return true;
+  }
+  return false;
+}
+
+/** The track she'll make good if nothing gets in the way, and how long it will take. */
+export function forecast(s: Ship, pilot: Pilot, wind: Wind): { track: Point[]; seconds: number | null } {
+  const r = rehearse(s);
+  const p = pilot.copy();
+  const track: Point[] = [{ x: r.x, z: r.z }];
+  const dt = 0.25;
+  let over: number | null = null;
+  for (let i = 1; i < 7200; i++) {
+    const t = i * dt;
+    p.step(r, wind, [], dt);
+    sailShip(r, wind, dt);
+    if (i % 8 === 0) track.push({ x: r.x, z: r.z });
+    if (p.doing === 'arrived') return { track, seconds: t };
+    if (!p.marks.length) {
+      over ??= t;
+      // A little of the heading she'll hold afterwards.
+      if (t > over + 20) break;
+    }
+  }
+  return { track, seconds: over };
+}

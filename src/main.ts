@@ -10,6 +10,7 @@ import type { WorldEvent } from './sim/world';
 import { Sound } from './view/audio';
 import { Hud } from './view/hud';
 import { Scene, type View } from './view/scene';
+import { Pilot, forecast, type Point } from './sim/pilot';
 
 const canvas = document.querySelector<HTMLCanvasElement>('#sea')!;
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
@@ -63,6 +64,14 @@ addEventListener('keydown', (e) => {
 /** Touch only: where the finger is dragging the mark, before it lifts and gives the order. */
 let proposed: { x: number; y: number } | null = null;
 
+/** The course you've set, which the crew sail until you touch the helm. */
+let pilot: Pilot | null = null;
+/** The track they expect to make, looked at afresh every second or so. */
+let plotted: ReturnType<typeof forecast> | null = null;
+let plotAt = -99;
+/** Right button held down on the sea: the mark, and the heading being dragged out from it. */
+let plotting: { x: number; y: number; at: Point; add: boolean } | null = null;
+
 const newSeed = () => (Math.random() * 2 ** 31) | 0;
 
 function setMode(m: Mode) {
@@ -78,6 +87,7 @@ function setMode(m: Mode) {
 
 function setPaused(p: boolean) {
   paused = p;
+  plotting = null;
   $('#paused').hidden = !p;
   holdMouse();
 }
@@ -207,7 +217,8 @@ function showMenu() {
 }
 
 function startBattle() {
-  battle = createBattle(own, foes, newSeed());
+  battle = createBattle(own, foes, newSeed(), (w, s, dt) => pilot?.step(s, w.wind, w.ships, dt));
+  pilot = plotting = plotted = null;
   target = battle.enemies[0];
   shutWarned = false;
   dazed = false;
@@ -227,7 +238,70 @@ function startBattle() {
   sound.start();
   const n = battle.enemies.length;
   hud.say(n > 1 ? `${n} sail in sight, the ${target.name} leading.` : `Sail in sight: the ${target.name}, ${target.spec.rate}.`);
-  hud.say(touch ? 'Tap a ship to lay the guns on her.' : 'Click a ship to lay the guns on her, then Space to fire.');
+  hud.say(touch ? 'Tap a ship to lay the guns on her.' : 'Click a ship to lay the guns on her, then Space to fire. Right-click the sea to send your ship there.');
+}
+
+const COMPASS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
+const named = (h: number) => COMPASS[((Math.round(h / (Math.PI / 4)) % 8) + 8) % 8];
+
+/** The heading dragged out from the mark, once the drag is long enough to mean one. */
+function dragged(): number | null {
+  if (!plotting || Math.hypot(mouse.x - plotting.x, mouse.y - plotting.y) < 22) return null;
+  const to = scene.pick(mouse.x, mouse.y);
+  return bearing(to.x - plotting.at.x, to.z - plotting.at.z);
+}
+
+/** Starts an order to the helm from the overhead view. Letting go gives it. */
+function beginCourse(x: number, y: number, add: boolean) {
+  if (mode !== 'battle' || paused || battle.player.status !== 'fighting') return;
+  if (view === 'map') plotting = { x, y, at: scene.pick(x, y), add: add && !!pilot?.marks.length };
+  // From the deck there's no judging a spot on the sea, but you can point.
+  else if (view === 'deck') setCourse([], scene.sight.yaw);
+}
+
+function setCourse(marks: Point[], heading: number | null) {
+  const { player } = battle;
+  if (mode !== 'battle' || paused || player.status !== 'fighting') return;
+  pilot = new Pilot(marks.slice(0, 12), heading);
+  if (player.cmd.sail === 0) player.cmd.sail = 2;
+  plotAt = -99;
+  hud.say(!marks.length ? `Steering ${named(heading!)}.` : heading !== null ? `Making for the mark, then ${named(heading)}.` : marks.length > 1 ? `Making for ${marks.length} marks in turn.` : 'Making for the mark.');
+}
+
+function endCourse(x: number, y: number) {
+  if (!plotting) return;
+  [mouse.x, mouse.y] = [x, y];
+  const { at, add } = plotting;
+  const heading = dragged();
+  plotting = null;
+  setCourse(add && pilot ? [...pilot.marks, at] : [at], heading);
+}
+
+/** Keeps the chart and the crew's report up to date. */
+function showCourse() {
+  const { world, player } = battle;
+  if (pilot && (mode !== 'battle' || player.status !== 'fighting')) pilot = null;
+  if (pilot?.doing === 'arrived') {
+    pilot = null;
+    hud.say('We’re at the mark. Sail in and lying to.');
+  }
+  if (pilot && Math.abs(world.time - plotAt) > 1.5) {
+    plotAt = world.time;
+    plotted = pilot.marks.length ? forecast(player, pilot, world.wind) : null;
+  }
+  const shown = plotting
+    ? { track: !plotting.add ? [player, plotting.at] : [], marks: [...(plotting.add ? pilot!.marks : []), plotting.at], heading: dragged() }
+    : pilot && { track: plotted?.track ?? [], marks: pilot.marks, heading: pilot.heading };
+  scene.course.set(shown);
+  hud.course = null;
+  if (!pilot) return;
+  const s = plotted?.seconds;
+  const eta = s == null ? '' : `, ${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  const { doing } = pilot;
+  hud.course =
+    doing === 'tacking' ? 'Going about' : doing === 'wearing' ? 'Wearing round' : doing === 'stopping' ? 'Stopping at the mark'
+    : doing === 'holding' ? (pilot.pinched ? 'As near the wind as she’ll lie' : `Steering ${named(pilot.heading ?? player.heading)}`)
+    : `${doing === 'beating' ? 'Beating up' : 'To the mark'}${eta}`;
 }
 
 function setAmmo(a: AmmoId) {
@@ -395,6 +469,10 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyZ') toggleGlass();
   if (e.code === 'KeyQ') nextTarget();
   if (e.code === 'KeyE') layGuns(mouse.x, mouse.y);
+  if (e.code === 'KeyN') {
+    beginCourse(mouse.x, mouse.y, e.shiftKey);
+    endCourse(mouse.x, mouse.y);
+  }
   if (e.code === 'KeyH') toggleHold();
   if (e.code === 'Space') fire(false);
   if (e.code === 'KeyF') fire(true);
@@ -427,10 +505,13 @@ canvas.addEventListener('pointerdown', (e) => {
   }
   mouse.x = e.clientX;
   mouse.y = e.clientY;
+  // A Mac's other right click.
+  if (e.button === 2 || (e.button === 0 && e.ctrlKey)) return beginCourse(e.clientX, e.clientY, e.shiftKey);
   if (e.button !== 0) return;
   if (mode === 'battle' && view !== 'map' && !noLock && !document.pointerLockElement) return holdMouse();
   layGuns(mouse.x, mouse.y);
 });
+addEventListener('pointerup', (e) => e.pointerType !== 'touch' && endCourse(e.clientX, e.clientY));
 addEventListener('contextmenu', (e) => e.preventDefault());
 const zoomBy = (k: number) => scene.zoomBy(k);
 canvas.addEventListener('wheel', (e) => {
@@ -749,6 +830,11 @@ function frame(now: number) {
     const [x, y] = [held('KeyD') - held('KeyA'), held('KeyW') - held('KeyS')];
     player.cmd.helm = clamp(held('ArrowRight') - held('ArrowLeft') + (scene.walking ? 0 : x), -1, 1);
     if (scene.walking) scene.stride(player, y, x, !!held('ShiftLeft', 'ShiftRight'), dt);
+    // Your hand on the wheel overrules any course you'd set.
+    if (player.cmd.helm && pilot) {
+      pilot = null;
+      hud.say('You have the helm.');
+    }
     updateAim();
   }
   for (owed += simDt; owed >= TUNING.dt; owed -= TUNING.dt) world.step();
@@ -763,6 +849,7 @@ function frame(now: number) {
     report(events, watched);
     if (mode === 'battle') watchTracks();
     for (const e of watched) hud.observe(e, world.time);
+    showCourse();
     hud.update(player, target, world.wind, world.time);
     $<HTMLButtonElement>('#views [data-view=close]').disabled = !boardable();
     hud.track(target, (e) => scene.project(e.x, e.z), player);

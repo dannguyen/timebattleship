@@ -230,6 +230,9 @@ export class Hud {
     $('#foe-rate').textContent = enemy.spec.rate;
   }
 
+  /** What the crew are doing about the course you set, in place of the point of sailing. */
+  course: string | null = null;
+
   update(player: Ship, enemy: Ship, wind: Wind, time: number) {
     const tubes = document.querySelector<HTMLButtonElement>('#tubes');
     if (tubes) {
@@ -254,8 +257,8 @@ export class Hud {
     const tight = deg(noGo(player.spec));
     const steaming = underSteam(player);
     (this.rose.wedge as SVGElement).style.display = steaming ? 'none' : '';
-    $('#point').textContent = steaming ? (player.sail > 0.3 ? 'Steam and sail' : 'Under steam') : irons ? 'In irons' : off < tight ? 'Too near the wind' : off < Math.min(78, tight + 22) ? 'Close-hauled' : off < 105 ? 'Beam reach' : off < 155 ? 'Broad reach' : 'Running';
-    $('#point').classList.toggle('alarm', !steaming && off < tight);
+    $('#point').textContent = this.course ?? (steaming ? (player.sail > 0.3 ? 'Steam and sail' : 'Under steam') : irons ? 'In irons' : off < tight ? 'Too near the wind' : off < Math.min(78, tight + 22) ? 'Close-hauled' : off < 105 ? 'Beam reach' : off < 155 ? 'Broad reach' : 'Running');
+    $('#point').classList.toggle('alarm', !this.course && !steaming && off < tight);
     $('#speed').textContent = `${player.speed < 0 ? '−' : ''}${Math.abs(player.speed).toFixed(1)} kn`;
 
     document.querySelectorAll<HTMLElement>('#sails i').forEach((e, i) => {
