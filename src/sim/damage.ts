@@ -91,7 +91,7 @@ const result = (kind: HitKind, stops = true): HitResult => ({
   stops,
 });
 
-function kill(ship: Ship, n: number): number {
+export function kill(ship: Ship, n: number): number {
   const lost = Math.min(ship.crew, n);
   ship.crew -= lost;
   return lost;

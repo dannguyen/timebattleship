@@ -95,6 +95,22 @@ export class Sound {
     o.stop(t + 0.55);
   }
 
+  private cracks = 0;
+
+  /** Small arms: thin dry cracks that don't carry. They have their own limit, so as never to crowd out the guns. */
+  musketry(distance: number, rounds: number, automatic: boolean) {
+    if (!this.ctx || this.muted || distance > 450) return;
+    const now = this.ctx.currentTime;
+    if (now < this.cracks) return;
+    this.cracks = now + 0.12;
+    const near = 1 / (1 + (distance / 45) ** 1.5);
+    for (let i = 0; i < Math.min(rounds, automatic ? 5 : 3); i++) {
+      const delay = distance / 700 + (automatic ? i * 0.085 : Math.random() * 0.45);
+      this.burst('bandpass', 2600 + Math.random() * 1400, 700, 0.07 + Math.random() * 0.05, 0.3 * near, delay);
+      if (distance < 120) this.burst('lowpass', 700, 120, 0.12, 0.16 * near, delay);
+    }
+  }
+
   hit(distance: number) {
     if (!this.allowed()) return;
     const near = 1 / (1 + distance / 150);

@@ -211,6 +211,7 @@ function startBattle() {
   target = battle.enemies[0];
   shutWarned = false;
   dazed = false;
+  volleyed = { ours: false, lost: 0, told: false };
   bounced = { me: 0, foe: 0, told: false };
   ended = lastAlive = 0;
   fallen = null;
@@ -627,6 +628,15 @@ function report(events: WorldEvent[], watched: Set<Ship>) {
     if ((e.type === 'rudder' || e.type === 'wheel') && missed(e.ship)) continue;
     if ((e.type === 'struck' || e.type === 'sinking') && !mine(e.ship)) fallen = e.ship;
     if ((e.type === 'mast' || e.type === 'rudder' || e.type === 'wheel' || e.type === 'ablaze') && !minor(e.ship)) continue;
+    // Our own people, so there's no secret about it.
+    if (e.type === 'musketry' && mine(e.ship) && !volleyed.ours) {
+      volleyed.ours = true;
+      hud.say('Small arms, open fire!');
+    }
+    if (e.type === 'musketry' && mine(e.foe) && (volleyed.lost += e.casualties) >= 5 && !volleyed.told) {
+      volleyed.told = true;
+      hud.say('They’re picking men off our deck!', 'bad');
+    }
     if (e.type === 'hit' && e.result.kind === 'rake') mine(e.ship) ? raked++ : raking++;
     if (e.type === 'hit' && e.result.kind === 'armour') {
       if (mine(e.ship)) bounced.me++;
@@ -685,6 +695,8 @@ function report(events: WorldEvent[], watched: Set<Ship>) {
 const lastRake = { me: -99, foe: -99 };
 let shutWarned = false;
 let dazed = false;
+/** Small arms: whether ours have opened fire, how many men theirs have cost us, and whether we've said so. */
+let volleyed = { ours: false, lost: 0, told: false };
 let bounced = { me: 0, foe: 0, told: false };
 
 function finish(o: Outcome) {

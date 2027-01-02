@@ -138,6 +138,35 @@ export const TUNING = {
   /** A Type 3 shell opening over a ship: harm directly underneath, falling to nothing at the radius. */
   airburst: { radius: 75, short: 15, sail: 0.3, fire: 0.1, casualties: 7 },
 
+  /**
+   * Muskets and what came after. These fire at life speed, unlike the great guns, so
+   * that cannon still decide a fight.
+   */
+  smallArms: {
+    /** Seconds between counts of a ship's fire. */
+    every: 0.5,
+    /** Share of a crew with a weapon to hand, and the length of rail each needs. */
+    armed: 0.2,
+    armedSteel: 0.05,
+    elbow: 0.9,
+    /** Share of a crew working the sails, and of one that is below with the powder and the wounded. */
+    sails: 0.08,
+    below: 0.12,
+    /** Share of a steel ship's crew in the open: her riflemen and the light guns. Her upperworks hide those on the far side. */
+    topside: 0.05,
+    lee: 0.5,
+    /** Height of what a man on deck has in front of him: a bulwark, or the shields and tubs round a steel ship's light guns. Then how high a musket is held. */
+    bulwark: 1.3,
+    screen: 1.4,
+    shoulder: 1.5,
+    /** The least of a man that ever shows: at a gunport, or looking over the side. */
+    glimpse: 0.06,
+    /** Of the men who could be seen, the share who still show themselves in a minute under heavy fire. */
+    bold: 0.6,
+    /** They take up their weapons before she is in reach. */
+    standTo: 1.7,
+  },
+
   /** Ships further apart than this lose contact and the action ends. Modern guns see and shoot further. */
   contactRange: 1100,
   modernContactRange: 7000,
@@ -176,3 +205,23 @@ export const AMMO: Record<AmmoId, AmmoSpec> = {
   ap: { ...modern, id: 'ap', name: 'AP shell', use: 'For armour. Goes straight through wood', punch: 1, pierce: 1, charge: 0.39 },
   type3: { ...modern, id: 'type3', name: 'Type 3 incendiary', use: 'Bursts in the air, burns sails', punch: 0.5, pierce: 0.05, charge: 0.3 },
 };
+
+export interface SmallArm {
+  name: 'matchlock' | 'musket' | 'rifle-musket' | 'rifle' | 'machine gun';
+  since: number;
+  /** Rounds a minute from each, kept up in action, and the men it takes. */
+  rate: number;
+  hands: number;
+  /** Distance at which about two rounds in three hit a man standing in the open. It falls off with the square beyond. */
+  sure: number;
+  reach: number;
+}
+
+/** What a ship of each date hands out. Rates are the usual drill-book ones; the accuracy is a guess, shooting from one rolling deck at another. */
+export const SMALL_ARMS: SmallArm[] = [
+  { name: 'matchlock', since: 0, rate: 1, hands: 1, sure: 24, reach: 100 },
+  { name: 'musket', since: 1690, rate: 2.5, hands: 1, sure: 30, reach: 110 },
+  { name: 'rifle-musket', since: 1850, rate: 2.5, hands: 1, sure: 60, reach: 220 },
+  { name: 'rifle', since: 1890, rate: 12, hands: 1, sure: 90, reach: 350 },
+  { name: 'machine gun', since: 1930, rate: 150, hands: 4, sure: 45, reach: 400 },
+];
