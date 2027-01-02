@@ -56,7 +56,7 @@ kbd {
   background: rgb(243 234 212 / 0.16);
 }
 
-/* Battle display. Panels let the mouse through so you can aim behind them. */
+/* Battle display: a line of status along the bottom, a line for the enemy, and panels that pop up when asked for. */
 #hud {
   position: fixed;
   inset: 0;
@@ -65,45 +65,128 @@ kbd {
 body:not([data-mode='battle']) #hud {
   display: none;
 }
-#hud section {
-  position: absolute;
-  background: var(--panel);
-  border-radius: 4px;
-  padding: 12px 14px;
+body.bare #hud > :not(#sight, #pointers) {
+  visibility: hidden;
 }
 #hud header {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  gap: 16px;
+  gap: 12px;
 }
 #hud span {
   color: var(--dim);
+  font-size: 13px;
 }
 #hud strong {
-  font-size: 18px;
+  font-size: 15px;
+  font-weight: 400;
 }
-#wind {
-  top: 16px;
-  left: 16px;
+#hud .alarm {
+  color: #ff8a70;
+}
+#status {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  translate: -50% 0;
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding-right: 20px !important;
+  height: 50px;
+  padding: 0 6px;
+  background: rgb(8 30 36 / 0.62);
+  border-radius: 6px;
+  white-space: nowrap;
+}
+#status section {
+  position: relative;
+  padding: 0 14px;
+}
+#status section + section {
+  border-left: 1px solid rgb(243 234 212 / 0.14);
+}
+#wind {
+  display: flex;
+  align-items: center;
+  gap: 9px;
 }
 #wind svg {
-  width: 112px;
+  width: 36px;
+  border-radius: 50%;
 }
 #wind strong,
 #wind span {
   display: block;
-  min-width: 118px;
+  line-height: 1.25;
+  min-width: 92px;
 }
-#wind strong {
-  font-size: 26px !important;
+body.show-wind:not(.touching) #wind {
+  padding-left: 14px;
 }
-#hud .alarm {
-  color: #ff8a70;
+body.show-wind:not(.touching) #wind svg {
+  position: absolute;
+  left: 0;
+  bottom: 44px;
+  width: 132px;
+  background: rgb(8 30 36 / 0.62);
+}
+.pop {
+  display: none;
+}
+#mine .pop {
+  position: absolute;
+  left: 50%;
+  bottom: 48px;
+  translate: -50% 0;
+  width: 290px;
+  padding: 4px 10px;
+  background: rgb(8 30 36 / 0.62);
+  border-radius: 6px;
+}
+body.show-ship #mine .pop,
+body.show-foe #foe .pop {
+  display: block;
+}
+#dock {
+  position: absolute;
+  top: 12px;
+  left: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+#dock div {
+  display: flex;
+  gap: 1px;
+  border-radius: 5px;
+  overflow: hidden;
+}
+#dock button {
+  pointer-events: auto;
+  padding: 4px 10px;
+  border-radius: 0;
+  font-size: 13px;
+  color: var(--dim);
+  background: rgb(8 30 36 / 0.5);
+}
+#dock button:hover {
+  color: var(--ink);
+  background: rgb(8 30 36 / 0.85);
+}
+#dock button[aria-pressed='true'] {
+  color: #1d1405;
+  background: var(--ochre);
+}
+#dock kbd {
+  min-width: 0;
+  padding: 0;
+  font-size: 11px;
+  background: none;
+  opacity: 0.7;
+}
+body:not([data-view='deck']) #walk {
+  display: none;
 }
 .rose-ring {
   fill: rgb(0 0 0 / 0.25);
@@ -125,26 +208,41 @@ body:not([data-mode='battle']) #hud {
   fill: var(--ochre);
 }
 #foe {
-  top: 16px;
-  right: 16px;
-  width: 250px;
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  width: 230px;
+  padding: 7px 12px 9px;
+  background: rgb(8 30 36 / 0.62);
+  border-radius: 6px;
 }
-#foe > span {
+#foe .pop {
+  margin-top: 6px;
+}
+#foe .pop header {
   display: block;
-  font-size: 14px;
+}
+#foe .pop span {
+  display: block;
+  line-height: 1.35;
 }
 #foe-range {
   white-space: nowrap;
 }
-#my-crew {
-  font-size: 14px;
-  white-space: nowrap;
-}
 #mine {
-  bottom: 16px;
-  left: 50%;
-  translate: -50% 0;
-  width: min(290px, 32vw);
+  width: 270px;
+}
+#mine header {
+  line-height: 1.3;
+}
+#mine .bar {
+  margin: 1px 0 2px;
+}
+#orders {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.3;
 }
 .plan {
   display: block;
@@ -212,11 +310,11 @@ body:not([data-mode='battle']) #hud {
   fill: var(--wound);
 }
 .bar {
-  height: 7px;
+  height: 3px;
   border-radius: 2px;
-  background: rgb(0 0 0 / 0.4);
+  background: rgb(243 234 212 / 0.16);
   overflow: hidden;
-  margin-bottom: 4px;
+  margin-top: 3px;
 }
 .bar i {
   display: block;
@@ -227,92 +325,75 @@ body:not([data-mode='battle']) #hud {
   background: #e06a52;
 }
 #sails {
-  bottom: 16px;
-  left: 16px;
   display: flex;
-  gap: 14px;
+  gap: 9px;
   align-items: center;
 }
 #sails .stack {
   display: flex;
   flex-direction: column-reverse;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
 }
 #sails i {
-  height: 15px;
+  height: 8px;
+  width: 26px;
   background: rgb(243 234 212 / 0.16);
-  border-radius: 1px 1px 5px 5px;
-  width: 46px;
+  border-radius: 1px 1px 4px 4px;
 }
 #sails i:nth-child(2) {
-  width: 38px;
+  width: 21px;
 }
 #sails i:nth-child(3) {
-  width: 29px;
+  width: 16px;
 }
 #sails i.on {
   background: var(--ink);
 }
 #sail-name {
-  display: block;
-  font-size: 17px;
-  color: var(--ink) !important;
+  min-width: 82px;
 }
-.keys {
-  font-size: 13px;
-}
-#ammo {
-  bottom: 16px;
-  right: 16px;
-  display: grid;
-  gap: 4px;
-  padding: 8px !important;
+#status #ammo {
+  display: flex;
+  gap: 2px;
+  padding: 0 4px 0 10px;
 }
 #ammo button {
   pointer-events: auto;
-  display: grid;
-  grid-template-columns: auto 1fr;
-  column-gap: 10px;
-  text-align: left;
-  padding: 6px 12px 6px 8px;
+  padding: 6px 9px;
   background: none;
-  min-height: 44px;
-}
-#ammo kbd {
-  grid-row: span 2;
-  align-self: center;
+  color: var(--dim);
+  font-size: 14px;
 }
 #ammo b {
   font-weight: 400;
 }
-#ammo span {
-  font-size: 13px;
+#ammo kbd {
+  min-width: 0;
+  margin-right: 5px;
+  padding: 0;
+  font-size: 11px;
+  background: none;
+  opacity: 0.7;
 }
 #ammo button:hover {
-  background: rgb(243 234 212 / 0.08);
+  color: var(--ink);
 }
 #ammo button[aria-pressed='true'] {
   background: var(--ochre);
   color: #1d1405;
 }
-#ammo button[aria-pressed='true'] span {
-  color: #3d2c0b;
-}
-#ammo button[aria-pressed='true'] kbd {
-  background: rgb(0 0 0 / 0.18);
-}
 #log {
   position: absolute;
-  top: 24px;
+  top: 16px;
   left: 50%;
   translate: -50% 0;
   text-align: center;
-  font-size: 19px;
+  font-size: 16px;
   width: min(560px, 40vw);
 }
 #log p {
-  margin: 0 0 4px;
+  margin: 0 0 2px;
   text-shadow: 0 1px 6px #03181d, 0 0 2px #03181d;
 }
 #log .bad {
@@ -338,15 +419,15 @@ body:not([data-mode='battle']) #hud {
 }
 #foe-fleet {
   display: flex;
-  gap: 3px;
-  margin-top: 5px;
+  gap: 2px;
+  margin-top: 4px;
 }
 #foe-fleet[hidden] {
   display: none;
 }
 #foe-fleet i {
   flex: 1;
-  height: 5px;
+  height: 3px;
   background: #e06a52;
   opacity: 0.55;
 }
@@ -364,9 +445,9 @@ body:not([data-mode='battle']) #hud {
 }
 #picker .row .minus {
   flex: none;
-  width: 40px;
+  width: 30px;
   justify-content: center;
-  font-size: 20px;
+  font-size: 18px;
 }
 #picker .row .minus[hidden] {
   display: none;
@@ -414,8 +495,9 @@ h1 {
   font-size: 19px;
 }
 #picker h3 {
-  margin: 8px 0 4px;
-  font-size: 14px;
+  margin: 7px 0 1px;
+  padding-left: 8px;
+  font-size: 12px;
   font-weight: 400;
   color: var(--dim);
 }
@@ -425,15 +507,16 @@ h1 {
   align-items: center;
   gap: 8px;
   width: 100%;
-  min-height: 40px;
-  margin-bottom: 3px;
-  padding: 5px 10px;
+  min-height: 30px;
+  margin-bottom: 1px;
+  padding: 3px 8px;
   text-align: left;
   line-height: 1.2;
-  background: rgb(243 234 212 / 0.1);
+  font-size: 14px;
+  background: none;
 }
 #picker button:hover {
-  background: rgb(243 234 212 / 0.2);
+  background: rgb(243 234 212 / 0.12);
 }
 #picker button[aria-pressed='true'] {
   background: var(--ochre);
@@ -457,7 +540,7 @@ h1 {
   margin-top: 12px;
   font-size: 19px;
   background: #b93a2a;
-  box-shadow: 0 0 0 6px rgb(8 30 36 / 0.9);
+  box-shadow: 0 0 0 6px #0a2229, 0 60px 0 6px #0a2229;
 }
 #fight:hover {
   background: #cf4836;
@@ -465,7 +548,8 @@ h1 {
 dl {
   display: grid;
   gap: 5px;
-  margin: 24px 0 16px;
+  margin: 10px 0 6px;
+  font-size: 14px;
 }
 dl div {
   display: grid;
@@ -493,14 +577,14 @@ dd {
   width: min(460px, 92vw);
 }
 #paused {
-  width: auto;
-  padding: 16px 24px;
-  font-size: 20px;
+  top: 50%;
+  width: min(560px, 92vw);
+  max-height: 90vh;
+  overflow-y: auto;
+  padding: 18px 24px;
 }
-#paused span {
-  font-size: 15px;
-  color: var(--dim);
-  margin: 0 12px;
+#paused dl {
+  text-align: left;
 }
 #verdict h2 {
   margin: 0;
@@ -524,13 +608,22 @@ dd {
   background: var(--ochre) !important;
   color: #1d1405;
 }
-@media (max-width: 1000px) {
-  #ammo span,
-  .keys {
+/* Narrow windows keep the numbers and lose the words. */
+@media (max-width: 1080px) {
+  body:not(.touching) #sail-name {
     display: none;
   }
-  #mine {
-    width: 32vw;
+  body:not(.touching) #mine {
+    width: 210px;
+  }
+  body:not(.touching) #log {
+    top: 84px;
+  }
+}
+@media (max-width: 860px) {
+  #ammo kbd,
+  body:not(.touching) #wind span {
+    display: none;
   }
 }
 
@@ -577,11 +670,40 @@ b small {
   background: var(--ochre);
   color: #1d1405;
 }
-.touching #hud section {
-  padding: 8px 10px;
+.touching #status {
+  display: contents;
 }
-.touching #hud strong {
-  font-size: 15px;
+.touching #hud section {
+  position: absolute;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--panel);
+}
+.touching #mine .pop,
+.touching #foe .pop {
+  display: block;
+  position: static;
+  translate: none;
+  width: auto;
+  margin: 0;
+  padding: 0;
+  background: none;
+}
+.touching #foe .pop header {
+  display: none;
+}
+.touching #dock {
+  top: var(--t);
+  left: 50%;
+  translate: -50% 0;
+}
+.touching #hud #dock button {
+  padding: 6px 8px;
+  font-size: 12px;
+}
+.touching #hud #dock button[aria-pressed='true'] {
+  background: var(--ochre);
 }
 .touching #hud span {
   font-size: 13px;
@@ -608,12 +730,8 @@ b small {
   right: var(--r);
   width: 158px;
 }
-.touching #foe-rate,
-.touching #foe-crew,
-.touching #sails .label,
-.touching #ammo kbd,
-.touching #ammo span,
-.touching #ammo small {
+.touching #sail-name,
+.touching #ammo kbd {
   display: none;
 }
 .touching .plan {
@@ -668,7 +786,7 @@ b small {
 .touching #sails {
   left: var(--l);
   bottom: calc(var(--b) + 80px);
-  background: none;
+  background: none !important;
   padding: 0 !important;
   gap: 8px;
 }
@@ -694,11 +812,13 @@ b small {
 .touching #sails i.on {
   background: var(--ink);
 }
-.touching #ammo {
+.touching #hud #ammo {
+  display: grid;
+  gap: 4px;
   right: var(--r);
   bottom: calc(var(--b) + 94px);
   grid-template-columns: repeat(3, 58px);
-  background: none;
+  background: none !important;
   padding: 0 !important;
 }
 .touching #ammo button {
@@ -711,6 +831,8 @@ b small {
   background: var(--ochre);
 }
 .touching #mine {
+  left: 50%;
+  translate: -50% 0;
   width: 240px;
   bottom: var(--b);
 }
@@ -718,7 +840,7 @@ b small {
   font-size: 13px;
 }
 .touching #log {
-  top: var(--t);
+  top: calc(var(--t) + 40px);
   font-size: 16px;
   width: min(360px, 38vw);
 }
@@ -753,23 +875,16 @@ b small {
 /* A window onto the target, drawn by the scene behind it. */
 #spot {
   position: absolute;
-  left: 16px;
-  top: 168px;
-  width: 340px;
-  height: 250px;
-  border: 2px solid rgb(243 234 212 / 0.55);
-  border-radius: 3px;
+  left: 14px;
+  top: 82px;
+  width: 300px;
+  height: 210px;
+  border: 1px solid rgb(243 234 212 / 0.4);
+  border-radius: 6px;
   pointer-events: none;
 }
 #spot[hidden] {
   display: none;
-}
-#spot span {
-  position: absolute;
-  left: 8px;
-  bottom: 6px;
-  font-size: 13px;
-  text-shadow: 0 1px 3px #000;
 }
 .touching #spot {
   left: var(--l);
@@ -791,17 +906,13 @@ b small {
   margin-top: 8px;
 }
 #picker #presets button {
+  background: rgb(243 234 212 / 0.1);
   justify-content: center;
   padding: 5px 4px;
   font-size: 14px;
   white-space: nowrap;
 }
 
-#orders {
-  display: block;
-  margin-top: 6px;
-  font-size: 14px;
-}
 #hud #orders.hold {
   color: #ff9d83;
 }
@@ -843,15 +954,6 @@ body[data-view='deck'] #sight {
   width: 280px;
   text-shadow: 0 1px 4px #03181d, 0 0 2px #03181d;
 }
-body:not([data-view='map']) #spot .desk {
-  display: none;
-}
-/* Down at deck level the middle of the screen is for looking through. */
-body:not([data-view='map']):not(.touching) #mine {
-  left: 236px;
-  translate: none;
-  transform: none;
-}
 #picker #foes h2 {
   display: flex;
   justify-content: space-between;
@@ -873,49 +975,27 @@ body:not([data-view='map']):not(.touching) #mine {
   opacity: 0.4;
   cursor: default;
 }
-#view {
-  position: absolute;
-  left: 16px;
-  bottom: 100px;
-  padding: 7px 12px;
-  background: var(--panel);
-  border-radius: 4px;
-  pointer-events: auto;
-}
-#view:hover {
-  background: #24505a;
-}
-.touching #view {
-  left: 50%;
-  bottom: auto;
-  top: calc(var(--t) + 4px);
-  translate: -50% 0;
-}
 #fight:disabled {
   opacity: 1;
   background: #4a3a38;
   cursor: default;
 }
-/* Whether you're at the helm or on your feet. */
-#footing {
-  position: absolute;
-  left: 16px;
-  bottom: 142px;
-  display: none;
-  width: 184px;
-  padding: 7px 12px;
-  background: var(--panel);
-  border-radius: 4px;
+details {
+  margin-top: 10px;
+  color: var(--dim);
+}
+summary {
+  width: max-content;
+  cursor: pointer;
+  color: var(--ink);
+}
+#paused summary {
+  margin: 0 auto;
+}
+.advice {
+  margin-top: 8px;
   font-size: 14px;
-  line-height: 1.7;
 }
-#footing b {
-  display: block;
-}
-body[data-view='deck'] #footing {
-  display: block;
-}
-body.walking .helm,
-body:not(.walking) .afoot {
-  display: none;
+.touching #picker button {
+  min-height: 40px;
 }

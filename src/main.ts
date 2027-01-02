@@ -88,13 +88,15 @@ function holdMouse() {
 function showView() {
   const on = mode === 'menu' ? 'map' : view;
   document.body.dataset.view = on;
-  $('#view span').textContent = { map: 'Go on deck', deck: 'Go alongside the enemy', close: 'Go overhead' }[on];
+  for (const b of document.querySelectorAll<HTMLElement>('#views button')) b.setAttribute('aria-pressed', String(b.dataset.view === on));
   scene.setView(on, battle.player, target);
 }
 
 const VIEWS: View[] = ['map', 'deck', 'close'];
-function nextView() {
-  view = VIEWS[(VIEWS.indexOf(view) + 1) % VIEWS.length];
+const nextView = () => goTo(VIEWS[(VIEWS.indexOf(view) + 1) % VIEWS.length]);
+function goTo(next: View) {
+  if (next === view) return;
+  view = next;
   showView();
   holdMouse();
   hud.say({ map: 'Overhead.', deck: 'On deck. Look round with the mouse; the wheel is your spyglass. Press G to walk about.', close: `Alongside the ${target.name}.` }[view]);
@@ -106,7 +108,36 @@ function toggleWalk() {
   if (view !== 'deck') return hud.say('Go on deck first. Press V.');
   if (!scene.walking && (player.status === 'sunk' || player.death?.split != null)) return;
   scene.setWalking(!scene.walking, player);
+  hud.say(scene.walking ? 'Walking. W A S D to move, Shift to run. The arrows still sail her.' : 'Back at the helm.');
 }
+
+/** Panels that pop up when wanted. Your choice is kept for next time. */
+const PANELS = ['ship', 'foe', 'spot', 'wind'] as const;
+type Panel = (typeof PANELS)[number];
+const open = new Set<Panel>(['spot']);
+try {
+  const kept = localStorage.getItem('panels');
+  if (kept !== null) {
+    open.clear();
+    for (const p of PANELS) if (kept.split(' ').includes(p)) open.add(p);
+  }
+} catch {
+  // No storage here; the defaults will do.
+}
+function showPanels() {
+  for (const p of PANELS) document.body.classList.toggle(`show-${p}`, open.has(p));
+  for (const b of document.querySelectorAll<HTMLElement>('#panels [data-panel]')) b.setAttribute('aria-pressed', String(open.has(b.dataset.panel as Panel)));
+}
+function togglePanel(p: Panel) {
+  open.has(p) ? open.delete(p) : open.add(p);
+  showPanels();
+  try {
+    localStorage.setItem('panels', [...open].join(' '));
+  } catch {
+    // As above.
+  }
+}
+showPanels();
 
 /** What the crosshair is on from deck level. Ships are judged by bearing, since a low eye can't judge range on the water. */
 function sighted() {
@@ -247,10 +278,20 @@ $('#clear').onclick = () => {
 };
 $('#fight').onclick = startBattle;
 // Keep the keyboard on the ship, or Space would press this again instead of firing.
-$('#view').onclick = () => {
-  $('#view').blur();
-  if (mode === 'battle' && !paused) nextView();
-};
+const press = (b: HTMLElement, act: () => void) =>
+  (b.onclick = () => {
+    b.blur();
+    if (mode === 'battle' && !paused) act();
+  });
+for (const b of document.querySelectorAll<HTMLElement>('#views button')) press(b, () => goTo(b.dataset.view as View));
+for (const b of document.querySelectorAll<HTMLElement>('#panels [data-panel]')) press(b, () => togglePanel(b.dataset.panel as Panel));
+press($('#walk'), toggleWalk);
+press($('#help'), () => {
+  setPaused(true);
+  $<HTMLDetailsElement>('#paused details').open = true;
+});
+$('#paused').append($('#controls').cloneNode(true));
+$('#paused details').removeAttribute('id');
 $('#again').onclick = startBattle;
 $('#back').onclick = showMenu;
 $('#quit').onclick = showMenu;
@@ -259,7 +300,8 @@ addEventListener('keydown', (e) => {
   if (mode !== 'battle' || e.metaKey || e.ctrlKey || e.altKey) return;
   const first = !keys.has(e.code);
   keys.add(e.code);
-  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+  // Tab keeps its usual job while the pause box is up.
+  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code) || (e.code === 'Tab' && !paused)) e.preventDefault();
   if (!first) return;
   if (e.code === 'KeyP' || e.code === 'Escape') setPaused(!paused);
   if (e.code === 'KeyM') toggleSound();
@@ -269,6 +311,9 @@ addEventListener('keydown', (e) => {
   if (paused) return;
   const cmd = battle.player.cmd;
   if (e.code === 'KeyG') toggleWalk();
+  const panel = ({ KeyC: 'ship', KeyX: 'foe', KeyZ: 'spot', KeyB: 'wind' } as Record<string, Panel>)[e.code];
+  if (panel) togglePanel(panel);
+  if (e.code === 'Tab') document.body.classList.toggle('bare');
   // On foot, the letters are for your legs. The arrows always sail the ship.
   const helm = !scene.walking;
   if ((helm && e.code === 'KeyW') || e.code === 'ArrowUp') cmd.sail = Math.min(3, cmd.sail + 1);
@@ -594,7 +639,7 @@ function showSpot() {
   const { player } = battle;
   const far = mode === 'battle' && view !== 'close' && longArm(player.spec) && target.status !== 'sunk';
   const d = Math.hypot(target.x - player.x, target.z - player.z);
-  const on = far && d > (spot.hidden ? 900 : 700);
+  const on = far && open.has('spot') && !document.body.classList.contains('bare') && d > (spot.hidden ? 900 : 700);
   if (spot.hidden === on) spot.hidden = !on;
   scene.setSpot(on ? spot.getBoundingClientRect() : null, target);
   scene.showLead(far && target.status === 'fighting' ? leadOn(player, target, player.ammo) : null);
@@ -628,7 +673,7 @@ function frame(now: number) {
     hud.track(target, (e) => scene.project(e.x, e.z), player);
   }
   const seen = mode === 'battle' && view === 'deck' ? sighted() : null;
-  document.body.classList.toggle('walking', scene.walking);
+  $('#walk').setAttribute('aria-pressed', String(scene.walking));
   $('#sight span').textContent = seen ? `${seen.foe.name}, ${Math.round(seen.d / 10) * 10} m` : '';
   showSpot();
   showOrders();

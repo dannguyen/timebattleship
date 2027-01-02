@@ -141,10 +141,11 @@ export class Hud {
       ...player.spec.ammo.map((id, i) => {
         // Shell guns fire shell in place of round shot.
         const shell = id === 'round' && firesShell(player.spec);
-        const name = shell ? (all ? 'Shell' : 'Shell<small> and shot</small>') : AMMO[id].name.replace(/ ?(shot|shell|incendiary)$/, '<small>$&</small>');
+        const name = shell ? 'Shell' : AMMO[id].name.replace(/ ?(shot|shell|incendiary)$/, '');
         const b = document.createElement('button');
         b.dataset.ammo = id;
-        b.innerHTML = `<kbd>${i + 1}</kbd><b>${name}</b><span>${shell ? 'Bursts inside, starts fires' : AMMO[id].use}</span>`;
+        b.innerHTML = `<kbd>${i + 1}</kbd><b>${name}</b>`;
+        b.title = shell ? `${all ? 'Shell' : 'Shell and solid shot'}. Bursts inside, starts fires` : `${AMMO[id].name}. ${AMMO[id].use}`;
         b.onclick = () => this.pickAmmo(id);
         // iOS sends no click for a second finger, so react to the touch itself.
         b.onpointerdown = () => this.pickAmmo(id);
@@ -180,7 +181,7 @@ export class Hud {
     el.className = tone;
     $('#log').append(el);
     this.lines.push({ el, until: performance.now() + 6500 });
-    while (this.lines.length > 4) this.lines.shift()!.el.remove();
+    while (this.lines.length > 3) this.lines.shift()!.el.remove();
   }
 
   /** Puts one enemy's plan and name in the corner panel. */
@@ -228,21 +229,24 @@ export class Hud {
     ] as const) {
       const r = resolve(s);
       $(`#${id}-resolve`).style.width = `${r * 100}%`;
-      $(`#${id}-crew`).textContent = s.fire > 0.08 ? `${s.crew} hands, on fire!` : `${s.crew}/${s.spec.crew} hands`;
-      $(`#${id}-crew`).classList.toggle('alarm', s.fire > 0.08);
+      const trouble = s.fire > 0.08 ? ', on fire' : s.flood > 0.12 ? ', flooding' : '';
+      $(`#${id}-crew`).textContent = `${s.crew} men${trouble}`;
+      $(`#${id}-crew`).classList.toggle('alarm', !!trouble);
+      // With her plan put away, this is the only sign of it.
+      if (id === 'foe') $('#foe-name').classList.toggle('alarm', !!trouble);
     }
     $('#foe-range').textContent = `${Math.round(Math.hypot(enemy.x - player.x, enemy.z - player.z))} m`;
   }
 
   /** A pointer at the screen edge for every enemy out of view, and one over the ship you're aiming at. */
   track(target: Ship, project: (s: Ship) => { x: number; y: number }, player: Ship) {
-    // Stay clear of the corner panels, and the target view when it's up.
+    // Stay clear of the status line, and the target view when it's up.
     const spotting = !$('#spot').hidden;
-    const padX = Math.min(spotting ? 380 : 300, innerWidth * 0.3);
+    const padX = Math.min(spotting ? 330 : 70, innerWidth * 0.3);
     // A pointer each for a big fleet would be a hedgehog, so only the nearest get one.
     const far = (s: Ship) => Math.hypot(s.x - player.x, s.z - player.z);
     const cut = this.enemies.filter((s) => s.status === 'fighting').map(far).sort((a, b) => a - b)[7] ?? Infinity;
-    const padY = Math.min(190, innerHeight * 0.25);
+    const padY = Math.min(110, innerHeight * 0.25);
     const cx = innerWidth / 2;
     const cy = innerHeight / 2;
     this.enemies.forEach((s, i) => {

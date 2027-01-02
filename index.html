@@ -13,40 +13,52 @@
     <canvas id="sea"></canvas>
 
     <div id="hud">
-      <section id="wind" aria-label="Wind and speed">
-        <svg id="rose" viewBox="-50 -50 100 100"></svg>
-        <div>
-          <strong id="speed">0 kn</strong>
-          <span id="point"></span>
+      <nav id="dock">
+        <div id="views" role="group" aria-label="Camera">
+          <button data-view="map" title="Overhead (V cycles the views)">Overhead</button><button data-view="deck" title="On your own deck (V)">On deck</button><button data-view="close" title="Alongside the enemy (V)">Alongside</button>
         </div>
-      </section>
+        <div id="panels" class="desk" role="group" aria-label="Panels">
+          <button data-panel="ship" title="Plan of your ship: guns, masts, damage (C)"><kbd>C</kbd> Ship</button>
+          <button data-panel="foe" title="Plan of the enemy ship (X)"><kbd>X</kbd> Enemy</button>
+          <button data-panel="spot" title="Target view, when she is far off (Z)"><kbd>Z</kbd> Target</button>
+          <button data-panel="wind" title="Large wind rose (B)"><kbd>B</kbd> Wind</button>
+          <button id="walk" title="Leave the helm and walk the deck, or go back (G)"><kbd>G</kbd> Walk</button>
+          <button id="help" title="Pause and show the controls" aria-label="Controls">?</button>
+        </div>
+      </nav>
 
       <section id="foe" aria-label="Enemy ship">
         <header><strong id="foe-name"></strong><span id="foe-range"></span></header>
-        <span id="foe-rate"></span>
-        <div id="foe-plan"></div>
         <div class="bar"><i id="foe-resolve"></i></div>
         <div id="foe-fleet" aria-hidden="true" hidden></div>
-        <span id="foe-crew"></span>
+        <div class="pop">
+          <header><span id="foe-rate"></span><span id="foe-crew"></span></header>
+          <div id="foe-plan"></div>
+        </div>
       </section>
 
       <div id="log" aria-live="polite"></div>
 
-      <section id="sails" aria-label="Sail">
-        <button id="less" class="touch" aria-label="Take in sail">−</button>
-        <div class="stack"><i></i><i></i><i></i></div>
-        <button id="more" class="touch" aria-label="Set more sail">+</button>
-        <div class="label"><span id="sail-name"></span><span class="keys"><kbd class="helm">W</kbd><kbd class="afoot">↑</kbd> more <kbd class="helm">S</kbd><kbd class="afoot">↓</kbd> less</span></div>
-      </section>
+      <div id="status">
+        <section id="wind" aria-label="Wind and speed">
+          <svg id="rose" viewBox="-50 -50 100 100"></svg>
+          <div><strong id="speed">0 kn</strong><span id="point"></span></div>
+        </section>
+        <section id="sails" aria-label="Sail">
+          <button id="less" class="touch" aria-label="Take in sail">−</button>
+          <div class="stack"><i></i><i></i><i></i></div>
+          <button id="more" class="touch" aria-label="Set more sail">+</button>
+          <span id="sail-name"></span>
+        </section>
+        <section id="mine" aria-label="Your ship">
+          <header><strong id="my-name"></strong><span id="my-crew"></span></header>
+          <div class="bar"><i id="my-resolve"></i></div>
+          <span id="orders"></span>
+          <div class="pop"><div id="my-plan"></div></div>
+        </section>
+        <section id="ammo" aria-label="Shot"></section>
+      </div>
 
-      <section id="mine" aria-label="Your ship">
-        <header><strong id="my-name"></strong><span id="my-crew"></span></header>
-        <div id="my-plan"></div>
-        <div class="bar"><i id="my-resolve"></i></div>
-        <span id="orders"></span>
-      </section>
-
-      <section id="ammo" aria-label="Shot"></section>
       <div id="helm" class="touch">
         <button id="port" aria-label="Turn to port"><svg viewBox="0 0 24 24"><path d="M16 4 7 12l9 8z" /></svg></button>
         <button id="starboard" aria-label="Turn to starboard"><svg viewBox="0 0 24 24"><path d="m8 4 9 8-9 8z" /></svg></button>
@@ -60,9 +72,7 @@
         <button id="fast">3×</button>
         <button id="hold" aria-pressed="false">Hold</button>
       </div>
-      <div id="spot" hidden><span class="desk">Click in here to lay the guns. <kbd>Q</kbd> next ship</span></div>
-      <button id="view" aria-label="Change view"><kbd class="desk">V</kbd> <span></span></button>
-      <div id="footing" class="desk"><span class="helm"><b>At the helm</b> <kbd>G</kbd> walk the deck</span><span class="afoot"><b>Walking</b> <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd><br /><kbd>Shift</kbd> run, arrows steer<br /><kbd>G</kbd> back to the helm</span></div>
+      <div id="spot" hidden></div>
       <div id="sight" aria-hidden="true"><i></i><span></span></div>
       <div id="pointers"></div>
     </div>
@@ -75,6 +85,8 @@
         <section id="foes"><h2>You meet <button id="clear">Clear all</button></h2><div id="presets"><button data-n="8">8 ships</button><button data-n="24">24</button><button data-n="60">60</button></div><div class="ships"></div><p class="about"></p></section>
       </div>
       <button id="fight">Clear for action</button>
+      <details id="controls">
+      <summary>Controls</summary>
       <dl class="touch">
         <div><dt>Arrows</dt><dd>Hold to turn</dd></div>
         <div><dt>− and +</dt><dd>Less or more sail, or engine power</dd></div>
@@ -99,8 +111,14 @@
         <div><dt>Arrows</dt><dd>Helm and sail, at the helm or walking</dd></div>
         <div><dt>Wheel, or <kbd>−</kbd> <kbd>+</kbd></dt><dd>Zoom</dd></div>
         <div><dt><kbd>P</kbd> <kbd>M</kbd> <kbd>T</kbd></dt><dd>Pause, mute, hold to speed up time</dd></div>
+        <div><dt><kbd>C</kbd> <kbd>X</kbd> <kbd>Z</kbd> <kbd>B</kbd></dt><dd>Show or put away your ship’s plan, the enemy’s, the target view, the wind rose</dd></div>
+        <div><dt><kbd>Tab</kbd></dt><dd>Hide everything but the sea</dd></div>
       </dl>
-      <p class="advice">You can’t sail into the shaded part of the wind rose, and a slow tack will leave you stuck there. Steamers don’t care about the wind until they lose their paddle wheels. Only the heaviest guns, close in, can hurt an ironclad, and only a battleship can hurt a battleship. Her high explosive is for wooden ships; armour-piercing goes straight through them. She opens fire from miles off: click her or the gold diamond in the target view, and fire control keeps the guns on where she will be when the shells come down. Wait for the turrets to come round before you fire. Shot through the stern does the most harm. Shells hit as hard at long range as close to, so if you have them, stand off. Ships from before the 1780s fire by slow match, so their guns go off late: give the order early. The aiming ring moves as the ship rolls, so fire when it crosses her.</p>
+      </details>
+      <details>
+      <summary>Fighting advice</summary>
+      <p class="advice">You can’t sail into the red part of the wind rose, and a slow tack will leave you stuck there. Steamers don’t care about the wind until they lose their paddle wheels. Only the heaviest guns, close in, can hurt an ironclad, and only a battleship can hurt a battleship. Her high explosive is for wooden ships; armour-piercing goes straight through them. She opens fire from miles off: click her or the gold diamond in the target view, and fire control keeps the guns on where she will be when the shells come down. Wait for the turrets to come round before you fire. Shot through the stern does the most harm. Shells hit as hard at long range as close to, so if you have them, stand off. Ships from before the 1780s fire by slow match, so their guns go off late: give the order early. The aiming ring moves as the ship rolls, so fire when it crosses her.</p>
+      </details>
     </main>
 
     <div id="verdict" role="dialog" aria-labelledby="verdict-title" hidden>
@@ -108,7 +126,7 @@
       <p id="verdict-text"></p>
       <div><button id="again">Fight her again</button><button id="back">Choose another</button></div>
     </div>
-    <div id="paused" hidden>Paused <span class="desk"><kbd>P</kbd> to resume</span> <button id="resume">Resume</button><button id="mute">Sound off</button><button id="quit">Leave the action</button></div>
+    <div id="paused" role="dialog" aria-label="Paused" hidden><div><button id="resume">Resume</button><button id="mute">Sound off</button><button id="quit">Leave the action</button></div></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
