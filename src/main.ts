@@ -35,6 +35,8 @@ let target: Ship;
 let paused = false;
 /** Which camera the player wants. The menu always shows the overhead one. */
 let view: View = 'map';
+/** While the spyglass is up: the view to go back to when it comes down. */
+let glass: View | null = null;
 /** The browser won't let us hold the mouse, so looking round works without. */
 let noLock = false;
 let ended = 0;
@@ -64,6 +66,8 @@ function setMode(m: Mode) {
   // The display stays up behind the verdict.
   document.body.dataset.mode = m === 'menu' ? 'menu' : 'battle';
   $('#verdict').hidden = m !== 'over';
+  if (glass) view = glass;
+  glass = null;
   setPaused(false);
   showView();
 }
@@ -88,18 +92,37 @@ function holdMouse() {
 function showView() {
   const on = mode === 'menu' ? 'map' : view;
   document.body.dataset.view = on;
-  for (const b of document.querySelectorAll<HTMLElement>('#views button')) b.setAttribute('aria-pressed', String(b.dataset.view === on));
+  for (const b of document.querySelectorAll<HTMLElement>('#views button')) b.setAttribute('aria-pressed', String(b.dataset.view === (glass ? 'glass' : on)));
+  document.body.classList.toggle('glass', !!glass);
   scene.setView(on, battle.player, target);
 }
 
 const VIEWS: View[] = ['map', 'deck', 'close'];
 const nextView = () => goTo(VIEWS[(VIEWS.indexOf(view) + 1) % VIEWS.length]);
 function goTo(next: View) {
-  if (next === view) return;
+  if (glass) scene.raiseGlass(null);
+  else if (next === view) return;
+  glass = null;
   view = next;
   showView();
   holdMouse();
-  hud.say({ map: 'Overhead.', deck: 'On deck. Look round with the mouse; the wheel is your spyglass. Press G to walk about.', close: `Alongside the ${target.name}.` }[view]);
+  hud.say({ map: 'Overhead.', deck: 'On deck. Look round with the mouse; Z for the spyglass, G to walk about.', close: `Alongside the ${target.name}.` }[view]);
+}
+
+/** A close look at the enemy, from your own deck. It fills the screen, so you see nothing else meanwhile. */
+function toggleGlass() {
+  if (glass) {
+    scene.raiseGlass(null);
+    view = glass;
+    glass = null;
+  } else {
+    if (target.status === 'sunk' || battle.player.status === 'sunk') return hud.say('Nothing to look at.');
+    glass = view;
+    view = 'deck';
+  }
+  showView();
+  if (glass) scene.raiseGlass(target);
+  holdMouse();
 }
 
 /** Leaves the helm to walk the deck, or goes back to it. */
@@ -112,9 +135,9 @@ function toggleWalk() {
 }
 
 /** Panels that pop up when wanted. Your choice is kept for next time. */
-const PANELS = ['ship', 'foe', 'spot', 'wind'] as const;
+const PANELS = ['ship', 'foe', 'wind'] as const;
 type Panel = (typeof PANELS)[number];
-const open = new Set<Panel>(['spot']);
+const open = new Set<Panel>();
 try {
   const kept = localStorage.getItem('panels');
   if (kept !== null) {
@@ -283,7 +306,7 @@ const press = (b: HTMLElement, act: () => void) =>
     b.blur();
     if (mode === 'battle' && !paused) act();
   });
-for (const b of document.querySelectorAll<HTMLElement>('#views button')) press(b, () => goTo(b.dataset.view as View));
+for (const b of document.querySelectorAll<HTMLElement>('#views button')) press(b, () => (b.dataset.view === 'glass' ? toggleGlass() : goTo(b.dataset.view as View)));
 for (const b of document.querySelectorAll<HTMLElement>('#panels [data-panel]')) press(b, () => togglePanel(b.dataset.panel as Panel));
 press($('#walk'), toggleWalk);
 press($('#help'), () => {
@@ -311,7 +334,7 @@ addEventListener('keydown', (e) => {
   if (paused) return;
   const cmd = battle.player.cmd;
   if (e.code === 'KeyG') toggleWalk();
-  const panel = ({ KeyC: 'ship', KeyX: 'foe', KeyZ: 'spot', KeyB: 'wind' } as Record<string, Panel>)[e.code];
+  const panel = ({ KeyC: 'ship', KeyX: 'foe', KeyB: 'wind' } as Record<string, Panel>)[e.code];
   if (panel) togglePanel(panel);
   if (e.code === 'Tab') document.body.classList.toggle('bare');
   // On foot, the letters are for your legs. The arrows always sail the ship.
@@ -321,6 +344,7 @@ addEventListener('keydown', (e) => {
   const pick = /^Digit([1-9])$/.exec(e.code);
   const ammo = pick && battle.player.spec.ammo[+pick[1] - 1];
   if (ammo) setAmmo(ammo);
+  if (e.code === 'KeyZ') toggleGlass();
   if (e.code === 'KeyQ') nextTarget();
   if (e.code === 'KeyE') layGuns(mouse.x, mouse.y);
   if (e.code === 'KeyH') toggleHold();
@@ -422,11 +446,10 @@ function layGuns(x: number, y: number) {
     return updateAim();
   }
   const p = scene.pick(x, y);
-  const inSpot = scene.inSpot(x, y) && target.status === 'fighting';
   const gap = (a: { x: number; z: number }) => Math.hypot(a.x - p.x, a.z - p.z);
-  const foe = inSpot ? target : nearestTo(p, fightingEnemies());
+  const foe = nearestTo(p, fightingEnemies());
   const at = foe && trackOf(foe);
-  if (foe && at && (inSpot || Math.min(gap(foe), gap(at)) < scene.reach)) {
+  if (foe && at && Math.min(gap(foe), gap(at)) < scene.reach) {
     target = foe;
     // Picking out the ship or her gold diamond is enough for fire control. Anywhere else is your own correction.
     const sure = longArm(player.spec) && Math.min(gap(foe), gap(at)) < 40 + foe.spec.length / 2;
@@ -476,6 +499,7 @@ function nextTarget() {
   const left = fightingEnemies().sort((a, b) => d(a) - d(b));
   if (!left.length) return;
   target = left[(left.indexOf(target) + 1) % left.length];
+  if (glass) scene.raiseGlass(target);
 }
 
 function dragSea(e: PointerEvent) {
@@ -633,15 +657,10 @@ function finish(o: Outcome) {
   $('#again').focus({ preventScroll: true });
 }
 
-/** The target view comes up when a battleship's target is out at a distance, and goes when she's close. */
-const spot = $('#spot');
-function showSpot() {
+/** A battleship's fire control marks where her target will be when the shells come down. */
+function showLead() {
   const { player } = battle;
   const far = mode === 'battle' && view !== 'close' && longArm(player.spec) && target.status !== 'sunk';
-  const d = Math.hypot(target.x - player.x, target.z - player.z);
-  const on = far && open.has('spot') && !document.body.classList.contains('bare') && d > (spot.hidden ? 900 : 700);
-  if (spot.hidden === on) spot.hidden = !on;
-  scene.setSpot(on ? spot.getBoundingClientRect() : null, target);
   scene.showLead(far && target.status === 'fighting' ? leadOn(player, target, player.ammo) : null);
 }
 
@@ -675,7 +694,7 @@ function frame(now: number) {
   const seen = mode === 'battle' && view === 'deck' ? sighted() : null;
   $('#walk').setAttribute('aria-pressed', String(scene.walking));
   $('#sight span').textContent = seen ? `${seen.foe.name}, ${Math.round(seen.d / 10) * 10} m` : '';
-  showSpot();
+  showLead();
   showOrders();
   const fighting = mode === 'battle' && player.status === 'fighting' && !ended && !!laid;
   const side = sideOf(player, player.cmd.aim);

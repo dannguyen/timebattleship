@@ -872,30 +872,18 @@ b small {
   }
 }
 
-/* A window onto the target, drawn by the scene behind it. */
-#spot {
+/* The spyglass: one bright circle, and nothing else to see by. */
+#glass {
   position: absolute;
-  left: 14px;
-  top: 82px;
-  width: 300px;
-  height: 210px;
-  border: 1px solid rgb(243 234 212 / 0.4);
-  border-radius: 6px;
-  pointer-events: none;
-}
-#spot[hidden] {
+  inset: 0;
   display: none;
+  background: radial-gradient(circle at 50% 50%, transparent 0 43vmin, rgb(4 10 12 / 0.55) 45.5vmin, #04090b 47vmin);
 }
-.touching #spot {
-  left: var(--l);
-  top: calc(var(--t) + 138px);
-  width: 200px;
-  height: 145px;
+body.glass #glass {
+  display: block;
 }
-@media (orientation: landscape) {
-  .touching #spot {
-    height: clamp(90px, calc(100vh - var(--b) - var(--t) - 274px), 220px);
-  }
+body.glass #hud :is(#foe, #panels, #pointers) {
+  display: none;
 }
 #foe-fleet.dense {
   gap: 1px;

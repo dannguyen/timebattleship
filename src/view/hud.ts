@@ -240,9 +240,8 @@ export class Hud {
 
   /** A pointer at the screen edge for every enemy out of view, and one over the ship you're aiming at. */
   track(target: Ship, project: (s: Ship) => { x: number; y: number }, player: Ship) {
-    // Stay clear of the status line, and the target view when it's up.
-    const spotting = !$('#spot').hidden;
-    const padX = Math.min(spotting ? 330 : 70, innerWidth * 0.3);
+    // Stay clear of the status line.
+    const padX = Math.min(70, innerWidth * 0.3);
     // A pointer each for a big fleet would be a hedgehog, so only the nearest get one.
     const far = (s: Ship) => Math.hypot(s.x - player.x, s.z - player.z);
     const cut = this.enemies.filter((s) => s.status === 'fighting').map(far).sort((a, b) => a - b)[7] ?? Infinity;
@@ -254,7 +253,7 @@ export class Hud {
       const p = project(s);
       const inside = p.x > 0 && p.x < innerWidth && p.y > 0 && p.y < innerHeight;
       const marked = s === target && this.enemies.length > 1;
-      e.hidden = s.status !== 'fighting' || (inside && !marked) || (s !== target && (far(s) > cut || (spotting && far(s) > 900)));
+      e.hidden = s.status !== 'fighting' || (inside && !marked) || (s !== target && far(s) > cut);
       if (e.hidden) return;
       e.dataset.s = s === target ? 'target' : 'other';
       if (inside) {

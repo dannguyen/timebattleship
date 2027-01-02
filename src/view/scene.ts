@@ -58,9 +58,8 @@ export class Scene {
   readonly renderer: THREE.WebGLRenderer;
   readonly camera = new THREE.PerspectiveCamera(30, 1, 10, 9000);
   /** The target view: a second camera over the enemy, drawn into a corner panel. */
-  private spotter = new THREE.PerspectiveCamera(30, 1, 10, 3000);
-  private spotFocus = new THREE.Vector3();
-  private spot: DOMRect | null = null;
+  /** The ship you have the spyglass on, and where she last bore, so that the glass follows her. */
+  private glass: { on: Ship; yaw: number; pitch: number; settling: number } | null = null;
   private lead: THREE.Mesh;
   /** Where the guns have been ordered to point, and where a finger is about to order them. */
   private laid = cross(0.95);
@@ -186,6 +185,7 @@ export class Scene {
   setView(view: View, me: Ship, foe: Ship) {
     if (view === this.view) return;
     this.setWalking(false, me);
+    this.glass = null;
     this.view = view;
     const at = bearing(foe.x - me.x, foe.z - me.z);
     if (view === 'deck') this.look = { yaw: at, pitch: -0.03 };
@@ -236,7 +236,7 @@ export class Scene {
   zoomBy(k: number) {
     if (this.view === 'deck') {
       // A spyglass, in effect.
-      this.fov = clamp(this.fov * k, 3.5, 78);
+      this.fov = this.glass ? clamp(this.fov * k, 1.6, 16) : clamp(this.fov * k, 3.5, 78);
       return;
     }
     if (this.view === 'close') {
@@ -251,18 +251,38 @@ export class Scene {
     return Math.max(70, this.zoomNow * 0.09);
   }
 
-  /** Shows the target view in this part of the window, or puts it away. */
-  setSpot(rect: DOMRect | null, on: Ship) {
-    if (rect && !this.spot) this.spotFocus.set(on.x, 0, on.z);
-    this.spot = rect;
+  /** Puts a spyglass to your eye, on this ship, or takes it away. Call from the deck view. */
+  raiseGlass(on: Ship | null) {
+    if (!on) {
+      this.glass = null;
+      this.fov = WIDE;
+      this.look.pitch = -0.03;
+      return;
+    }
+    const d = Math.hypot(on.x - this.focus.x, on.z - this.focus.z);
+    this.glass = { on, yaw: 0, pitch: 0, settling: 4 };
+    this.fov = clamp(((on.spec.length / d) * 180) / Math.PI / 0.4, 1.6, 16);
   }
 
-  inSpot(px: number, py: number) {
-    const b = this.spot;
-    return !!b && px >= b.left && px <= b.right && py >= b.top && py <= b.bottom;
+  /** Keeps the glass on her as both ships move. Where you point it from there is up to you. */
+  private follow() {
+    const g = this.glass;
+    if (!g || g.on.status === 'sunk') return;
+    const p = this.camera.position;
+    const [dx, dz] = [g.on.x - p.x, g.on.z - p.z];
+    const yaw = bearing(dx, dz);
+    const pitch = Math.atan2(g.on.spec.length * 0.12 - p.y, Math.hypot(dx, dz));
+    // Turning your head moves your eye along the rail, so it takes a few frames to find her.
+    if (g.settling > 0) {
+      g.settling--;
+      this.look = { yaw, pitch };
+    } else {
+      this.look.yaw = wrap(this.look.yaw + wrap(yaw - g.yaw));
+      this.look.pitch += pitch - g.pitch;
+    }
+    [g.yaw, g.pitch] = [yaw, pitch];
   }
 
-  /** Marks where to aim for the shells to meet her. */
   showLead(at: { x: number; z: number } | null) {
     this.lead.visible = !!at;
     if (at) this.lead.position.set(at.x, 1, at.z);
@@ -277,10 +297,9 @@ export class Scene {
 
   /** Where a screen point meets the sea, through whichever view it is in. */
   pick(px: number, py: number): { x: number; z: number } {
-    const b = this.inSpot(px, py) ? this.spot! : { left: 0, top: 0, width: innerWidth, height: innerHeight };
-    const ndc = new THREE.Vector2(((px - b.left) / b.width) * 2 - 1, 1 - ((py - b.top) / b.height) * 2);
+    const ndc = new THREE.Vector2((px / innerWidth) * 2 - 1, 1 - (py / innerHeight) * 2);
     const ray = new THREE.Raycaster();
-    ray.setFromCamera(ndc, b === this.spot ? this.spotter : this.camera);
+    ray.setFromCamera(ndc, this.camera);
     const { origin: o, direction: d } = ray.ray;
     const t = d.y < -0.01 ? -o.y / d.y : 2000;
     return { x: o.x + d.x * t, z: o.z + d.z * t };
@@ -687,9 +706,7 @@ export class Scene {
     const ease = 1 - Math.exp(-dt * 2.2);
     this.focus.x += (subject.x + lean.x - this.focus.x) * ease;
     // Aim a little south of the ship so the panel along the bottom doesn't cover her.
-    // On a portrait phone the target view sits where she would be, so drop her below it.
-    const below = this.spot && this.camera.aspect < 1 ? -0.05 : 0.045;
-    this.focus.z += (subject.z + lean.z + this.zoomNow * below - this.focus.z) * ease;
+    this.focus.z += (subject.z + lean.z + this.zoomNow * 0.045 - this.focus.z) * ease;
     this.zoomNow += (this.zoom * this.standoff - this.zoomNow) * (1 - Math.exp(-dt * 5));
     const jolt = this.calm ? 0 : this.shake * this.shake * 2.2;
     const t = performance.now() / 1000;
@@ -707,6 +724,7 @@ export class Scene {
   /** Puts the eye on deck, or alongside the other ship. Call once the ships have been moved for this frame. */
   private lowCamera(subject: Ship, other: Ship | null, dt: number) {
     const cam = this.camera;
+    this.follow();
     const { yaw, pitch } = this.look;
     const way = new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
     const up = new THREE.Vector3(0, 1, 0);
@@ -721,6 +739,9 @@ export class Scene {
       // Near enough that the corners of the picture can't cut into what you're standing against.
       const t = Math.tan((cam.fov * Math.PI) / 360);
       cam.near = w ? BODY / Math.hypot(1, t, t * cam.aspect) : 0.5;
+      // You'd find a gap in your own rigging to look through.
+      const g = this.glass?.on;
+      if (g) cam.near = Math.min(subject.spec.length * 0.6, Math.max(1, Math.hypot(g.x - cam.position.x, g.z - cam.position.z) - g.spec.length));
       // The horizon tilts as she rolls, though your head makes up for some of it.
       if (!this.calm) up.lerp(new THREE.Vector3(0, 1, 0).transformDirection(root.matrixWorld), 0.6);
     } else {
@@ -774,7 +795,7 @@ export class Scene {
     // Snap the light to whole shadow texels so edges don't crawl as the camera follows.
     const snap = (span * 2) / this.sun.shadow.mapSize.x;
     const f = forward(this.look.yaw);
-    const lit = this.view === 'close' ? this.beside : low ? { x: this.focus.x + f.x * 100, z: this.focus.z + f.z * 100 } : this.focus;
+    const lit = this.glass ? this.glass.on : this.view === 'close' ? this.beside : low ? { x: this.focus.x + f.x * 100, z: this.focus.z + f.z * 100 } : this.focus;
     const sx = Math.round(lit.x / snap) * snap;
     const sz = Math.round(lit.z / snap) * snap;
     this.sun.target.position.set(sx, 0, sz);
@@ -782,24 +803,18 @@ export class Scene {
 
     const far = (s: Ship) => {
       const d = Math.hypot(s.x - this.focus.x, s.z - this.focus.z);
-      return this.spot || this.view === 'close' ? Math.min(d, Math.hypot(s.x - (other?.x ?? 0), s.z - (other?.z ?? 0))) : d;
+      return this.glass || this.view === 'close' ? Math.min(d, Math.hypot(s.x - (other?.x ?? 0), s.z - (other?.z ?? 0))) : d;
     };
     this.ocean.ships(world.ships.filter((s) => s.status !== 'sunk').map((s) => ({ s, d: far(s) })).sort((a, b) => a.d - b.d).map((q) => q.s));
     this.ocean.update(simDt, world.wind, this.focus, Math.max(1, this.zoomNow / 950));
-    if (this.spot && other) {
-      const k = 1 - Math.exp(-dt * 6);
-      this.spotFocus.x += (other.x - this.spotFocus.x) * k;
-      this.spotFocus.z += (other.z - this.spotFocus.z) * k;
-    }
-    // Ships neither camera can see are left alone: a fleet of sixty is a lot of canvas.
+    // Ships the camera can't see are left alone: a fleet of sixty is a lot of canvas.
     const view = this.zoomNow * (0.55 + 0.4 * Math.max(1, this.camera.aspect)) + 150;
     for (const m of this.models.values()) {
       const s = m.ship;
       const away = Math.hypot(s.x - this.focus.x, s.z - this.focus.z);
       const seen =
         (low && away < 7000) ||
-        Math.hypot(s.x - this.focus.x, s.z - this.focus.z) < view + s.spec.length ||
-        (!!this.spot && Math.hypot(s.x - this.spotFocus.x, s.z - this.spotFocus.z) < 520);
+        Math.hypot(s.x - this.focus.x, s.z - this.focus.z) < view + s.spec.length;
       // A wooden ship's small work is lost from far off. The battleship is big enough to show hers.
       m.setFine(low ? s === subject || away * (this.camera.fov / WIDE) < 450 : s.spec.form === 'steel' ? !this.handheld || this.zoomNow < 1500 : this.zoomNow < (this.handheld && s !== subject ? 750 : 1050));
       m.setPlain(this.handheld && s !== subject && this.zoomNow > 1100 && this.models.size > 16 && s.spec.form === 'timber');
@@ -813,8 +828,8 @@ export class Scene {
     if (low) this.lowCamera(subject, other, dt);
     else this.ocean.low(null);
     // The marker stays the same size on the screen it is likeliest to be read from.
-    this.lead.scale.setScalar(this.spot ? 9 : Math.max(7, this.zoomNow * 0.009));
-    for (const o of [this.laid, this.proposal]) o.scale.setScalar(this.spot ? 20 : Math.max(9, this.zoomNow * 0.02));
+    this.lead.scale.setScalar(Math.max(7, this.zoomNow * 0.009));
+    for (const o of [this.laid, this.proposal]) o.scale.setScalar(Math.max(9, this.zoomNow * 0.02));
     for (const o of [this.lead, this.laid, this.proposal]) {
       o.quaternion.identity();
       if (!low) continue;
@@ -858,43 +873,8 @@ export class Scene {
       if (m.instanceColor) m.instanceColor.needsUpdate = true;
     }
     this.renderer.render(this.scene, this.camera);
-    if (this.spot) this.renderSpot(this.spot);
   }
 
-  private renderSpot(b: DOMRect) {
-    const cam = this.spotter;
-    const stand = 620;
-    cam.aspect = b.width / b.height;
-    cam.updateProjectionMatrix();
-    cam.position.set(this.spotFocus.x, Math.sin(PITCH) * stand, this.spotFocus.z + Math.cos(PITCH) * stand);
-    cam.lookAt(this.spotFocus);
-    const low = this.view !== 'map';
-    this.ocean.low(null);
-    this.sky.visible = false;
-    this.fog.density = 0;
-    this.ocean.place(this.spotFocus);
-    // The marks were stood up for the other camera. Lay them flat for this one.
-    const marks = [this.lead, this.laid, this.proposal].map((o) => ({ o, q: o.quaternion.clone(), k: o.scale.x }));
-    for (const { o } of marks) {
-      o.quaternion.identity();
-      o.scale.setScalar(o === this.lead ? 9 : 20);
-    }
-    const y = innerHeight - b.bottom;
-    const shadows = this.renderer.shadowMap;
-    shadows.autoUpdate = false;
-    this.renderer.setScissorTest(true);
-    this.renderer.setScissor(b.left, y, b.width, b.height);
-    this.renderer.setViewport(b.left, y, b.width, b.height);
-    this.renderer.render(this.scene, cam);
-    this.renderer.setScissorTest(false);
-    this.renderer.setViewport(0, 0, innerWidth, innerHeight);
-    for (const { o, q, k } of marks) {
-      o.quaternion.copy(q);
-      o.scale.setScalar(k);
-    }
-    if (low) this.ocean.low(this.camera.position);
-    shadows.autoUpdate = true;
-  }
 }
 
 /** Where you stand on your own ship, in her own axes, looking this far round from the bow. You walk to the rail you look over. */
